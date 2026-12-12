@@ -1,0 +1,2422 @@
+<!DOCTYPE html>
+<html lang="es" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Trivia Blitz — Concurso Multijugador en Vivo</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;700;800;900&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.2/dist/confetti.browser.min.js"></script>
+    <!-- Cliente MQTT sobre WebSockets seguros con respaldo automático de CDN -->
+    <script src="https://unpkg.com/mqtt/dist/mqtt.min.js" onerror="this.onerror=null;this.src='https://cdn.jsdelivr.net/npm/mqtt/dist/mqtt.min.js';"></script>
+    <style>
+        body {
+            font-family: 'Plus Jakarta Sans', sans-serif;
+            background-color: #0b1120;
+            color: #f8fafc;
+            overflow-x: hidden;
+            user-select: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+        h1, h2, h3, .font-display {
+            font-family: 'Outfit', sans-serif;
+        }
+
+        .bg-mesh {
+            background-image: 
+                radial-gradient(at 15% 15%, rgba(124, 58, 237, 0.25) 0px, transparent 50%),
+                radial-gradient(at 85% 20%, rgba(236, 72, 153, 0.18) 0px, transparent 50%),
+                radial-gradient(at 50% 85%, rgba(14, 165, 233, 0.18) 0px, transparent 50%);
+        }
+
+        .glass-card {
+            background: rgba(15, 23, 42, 0.86);
+            backdrop-filter: blur(14px);
+            -webkit-backdrop-filter: blur(14px);
+        }
+
+        /* Pulsadores estilo Game Show */
+        .btn-answer {
+            transition: transform 0.14s cubic-bezier(0.34, 1.56, 0.64, 1), filter 0.15s ease, box-shadow 0.15s ease;
+        }
+        .btn-answer:not(:disabled):hover {
+            transform: translateY(-3px) scale(1.01);
+            filter: brightness(1.08);
+        }
+        .btn-answer:not(:disabled):active {
+            transform: translateY(3px) scale(0.98);
+        }
+        .ans-red {
+            background: linear-gradient(135deg, #f43f5e 0%, #e11d48 100%);
+            box-shadow: 0 6px 0 #9f1239;
+        }
+        .ans-blue {
+            background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
+            box-shadow: 0 6px 0 #1e40af;
+        }
+        .ans-yellow {
+            background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%);
+            box-shadow: 0 6px 0 #92400e;
+        }
+        .ans-green {
+            background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+            box-shadow: 0 6px 0 #065f46;
+        }
+        .btn-answer:not(:disabled):active.ans-red { box-shadow: 0 2px 0 #9f1239; }
+        .btn-answer:not(:disabled):active.ans-blue { box-shadow: 0 2px 0 #1e40af; }
+        .btn-answer:not(:disabled):active.ans-yellow { box-shadow: 0 2px 0 #92400e; }
+        .btn-answer:not(:disabled):active.ans-green { box-shadow: 0 2px 0 #065f46; }
+
+        @keyframes popIn {
+            0% { opacity: 0; transform: scale(0.92) translateY(10px); }
+            100% { opacity: 1; transform: scale(1) translateY(0); }
+        }
+        .animate-pop {
+            animation: popIn 0.3s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        }
+
+        @keyframes pulseGlow {
+            0%, 100% { box-shadow: 0 0 22px rgba(139, 92, 246, 0.28); }
+            50% { box-shadow: 0 0 38px rgba(236, 72, 153, 0.45); }
+        }
+        .glow-card {
+            animation: pulseGlow 4s infinite ease-in-out;
+        }
+
+        @keyframes podiumRise1 { from { height: 0; opacity: 0; } to { height: 11rem; opacity: 1; } }
+        @keyframes podiumRise2 { from { height: 0; opacity: 0; } to { height: 8.5rem; opacity: 1; } }
+        @keyframes podiumRise3 { from { height: 0; opacity: 0; } to { height: 6.5rem; opacity: 1; } }
+        .podium-1 { animation: podiumRise1 0.8s cubic-bezier(0.22, 1, 0.36, 1) 0.35s forwards; height: 0; opacity: 0; }
+        .podium-2 { animation: podiumRise2 0.8s cubic-bezier(0.22, 1, 0.36, 1) 0.18s forwards; height: 0; opacity: 0; }
+        .podium-3 { animation: podiumRise3 0.8s cubic-bezier(0.22, 1, 0.36, 1) 0s forwards; height: 0; opacity: 0; }
+
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-track { background: rgba(255,255,255,0.03); }
+        ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.2); border-radius: 99px; }
+    </style>
+</head>
+<body class="bg-mesh min-h-screen flex flex-col justify-between">
+
+    <!-- Barra Superior -->
+    <header class="w-full max-w-6xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-2 z-20">
+        <button id="btn-home-logo" class="flex items-center gap-2.5 group focus:outline-none">
+            <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-violet-500 via-fuchsia-500 to-amber-500 flex items-center justify-center shadow-lg shadow-fuchsia-500/30 group-hover:rotate-6 transition-transform">
+                <svg class="w-6 h-6 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
+                </svg>
+            </div>
+            <div class="text-left">
+                <span class="font-display font-black text-xl tracking-tight bg-clip-text text-transparent bg-gradient-to-r from-white via-purple-100 to-fuchsia-200">TRIVIA BLITZ</span>
+            </div>
+        </button>
+
+        <div class="flex items-center gap-2 sm:gap-3">
+            <!-- Indicador de Estado de Red (Clicable para reconectar si hace falta) -->
+            <button id="server-status-badge" type="button" title="Haz clic para reconectar con la nube" class="px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-200 text-xs font-bold flex items-center gap-1.5 transition-all hover:brightness-110">
+                <span>🟡 Conectando nube...</span>
+            </button>
+
+            <!-- Indicador de Sala Activa -->
+            <div id="room-pill" class="hidden items-center gap-1.5 bg-slate-900/90 border border-slate-700/80 px-3 py-1.5 rounded-xl text-xs sm:text-sm">
+                <span class="text-slate-400">Sala:</span>
+                <span id="header-room-code" class="font-display font-extrabold tracking-widest text-amber-400">-----</span>
+            </div>
+
+            <!-- Botón de Sonido -->
+            <button id="btn-toggle-sound" type="button" title="Activar o silenciar sonido" class="p-2.5 rounded-xl bg-slate-900/85 hover:bg-slate-800 border border-slate-700/80 text-slate-200 transition-colors">
+                <svg id="icon-sound-on" class="w-5 h-5 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M15.536 8.464a5 5 0 010 7.072m2.828-9.9a9 9 0 010 12.728M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z" />
+                </svg>
+                <svg id="icon-sound-off" class="w-5 h-5 text-rose-400 hidden" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z" />
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M17 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2" />
+                </svg>
+            </button>
+
+            <!-- Botón Salir -->
+            <button id="btn-leave-game" type="button" class="hidden px-3 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-300 text-xs font-bold transition-colors">
+                Salir
+            </button>
+        </div>
+    </header>
+
+    <!-- Notificaciones Toast -->
+    <div id="toast-container" class="fixed top-16 left-1/2 -translate-x-1/2 z-50 flex flex-col items-center gap-2 pointer-events-none w-full max-w-md px-4"></div>
+
+    <!-- Contenedor Principal -->
+    <main class="flex-1 w-full max-w-5xl mx-auto px-4 py-4 flex flex-col justify-center">
+
+        <!-- ==================== VISTA 1: MENÚ PRINCIPAL ==================== -->
+        <section id="view-home" class="animate-pop space-y-6 my-auto">
+            <div class="text-center space-y-2 max-w-2xl mx-auto">
+                <div class="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-fuchsia-500/15 border border-fuchsia-500/30 text-fuchsia-300 text-xs font-bold tracking-wide uppercase">
+                    <span>⚡</span> Concurso Multijugador en Tiempo Real
+                </div>
+                <h1 class="font-display font-black text-4xl sm:text-6xl tracking-tight leading-tight">
+                    Compite en vivo en <span class="bg-clip-text text-transparent bg-gradient-to-r from-amber-400 via-fuchsia-400 to-violet-400">Trivia Blitz</span>
+                </h1>
+                <p class="text-slate-300 text-sm sm:text-base max-w-xl mx-auto">
+                    Elige tu nombre y avatar, crea una sala o únete con el código de tus amigos para competir por velocidad y racha.
+                </p>
+            </div>
+
+            <!-- Perfil del Jugador (Nombre + 12 Avatares) -->
+            <div class="max-w-2xl mx-auto glass-card border border-slate-800 rounded-3xl p-5 sm:p-6 shadow-xl space-y-4">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
+                    <div class="space-y-1.5">
+                        <label for="main-player-name" class="block text-xs font-bold uppercase tracking-wider text-slate-400">Tu Nombre de Concursante</label>
+                        <input id="main-player-name" type="text" maxlength="16" placeholder="Escribe tu apodo..." class="w-full bg-slate-950 border border-slate-700 focus:border-violet-500 rounded-xl px-4 py-3 text-white font-bold outline-none transition-colors">
+                    </div>
+                    <div class="space-y-1.5">
+                        <span class="block text-xs font-bold uppercase tracking-wider text-slate-400">Elige tu Avatar</span>
+                        <div id="main-avatar-grid" class="grid grid-cols-6 gap-1.5"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Banner de invitación detectada por URL (?sala=XXXXX) -->
+            <div id="url-invite-banner" class="hidden max-w-2xl mx-auto p-3.5 rounded-2xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-200 text-xs sm:text-sm font-bold text-center">
+                🎉 ¡Has abierto un enlace de invitación! El código ya está listo abajo; solo escribe tu nombre y pulsa <strong>Entrar</strong>.
+            </div>
+
+            <!-- Tarjetas de Modos de Juego -->
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 max-w-5xl mx-auto">
+                <!-- MODO 1: MULTIJUGADOR ONLINE -->
+                <div class="lg:col-span-6 p-6 rounded-3xl glass-card border border-violet-500/40 shadow-xl flex flex-col justify-between gap-5">
+                    <div class="space-y-2">
+                        <div class="flex items-center gap-3">
+                            <div class="w-12 h-12 rounded-2xl bg-gradient-to-br from-violet-500 to-fuchsia-600 flex items-center justify-center text-2xl shadow-lg shadow-violet-600/30">
+                                🌐
+                            </div>
+                            <div>
+                                <h2 class="font-display font-extrabold text-xl text-white">Multijugador Online</h2>
+                                <p class="text-slate-400 text-xs">Juega con amigos desde PC o celular en tiempo real</p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="space-y-3">
+                        <button id="btn-create-online" type="button" class="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-r from-violet-600 to-fuchsia-600 hover:brightness-110 active:scale-[0.99] cursor-pointer font-display font-black text-base sm:text-lg text-white shadow-lg shadow-fuchsia-600/20 transition-all flex items-center justify-center gap-2">
+                            <span>🎙️ Crear Sala Nueva</span>
+                        </button>
+
+                        <div class="relative flex py-1 items-center">
+                            <div class="flex-grow border-t border-slate-800"></div>
+                            <span class="flex-shrink mx-3 text-[11px] font-bold uppercase tracking-wider text-slate-500">o únete con código</span>
+                            <div class="flex-grow border-t border-slate-800"></div>
+                        </div>
+
+                        <div class="flex gap-2">
+                            <input id="join-code-input" type="text" maxlength="5" placeholder="CÓDIGO" class="w-36 sm:w-44 bg-slate-950 border-2 border-slate-700 focus:border-amber-400 rounded-2xl px-3 py-3 text-center font-display font-black text-xl tracking-[0.2em] uppercase text-amber-400 outline-none">
+                            <button id="btn-join-online" type="button" class="flex-1 py-3 px-4 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-600 hover:brightness-110 active:scale-[0.99] cursor-pointer font-display font-black text-base text-white shadow-lg transition-all">
+                                Entrar 🚀
+                            </button>
+                        </div>
+
+                        <div id="joining-progress-box" class="hidden p-2.5 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-200 text-xs font-bold text-center flex items-center justify-center gap-2">
+                            <svg class="w-4 h-4 animate-spin text-amber-400" fill="none" viewBox="0 0 24 24">
+                                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                                <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path>
+                            </svg>
+                            <span id="joining-progress-text">Buscando sala...</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- MODO 2: LOCAL PASS & PLAY -->
+                <div class="lg:col-span-3 p-6 rounded-3xl glass-card border border-amber-500/35 hover:border-amber-400/70 transition-all shadow-xl flex flex-col justify-between gap-5">
+                    <div class="space-y-3">
+                        <div class="w-12 h-12 rounded-2xl bg-gradient-to-br from-amber-500 to-orange-600 flex items-center justify-center text-2xl shadow-lg shadow-amber-600/30">
+                            🛋️
+                        </div>
+                        <div>
+                            <h2 class="font-display font-extrabold text-xl text-white mb-1">Modo Local</h2>
+                            <p class="text-slate-400 text-xs leading-relaxed">Pass & Play para 2 a 6 jugadores turnándose en un mismo dispositivo.</p>
+                        </div>
+                    </div>
+                    <button id="btn-open-local-setup" type="button" class="w-full py-3.5 px-4 rounded-2xl bg-slate-800 hover:bg-amber-500/20 border border-amber-500/40 text-amber-300 font-display font-extrabold text-sm transition-all">
+                        Configurar Local →
+                    </button>
+                </div>
+
+                <!-- MODO 3: SOLITARIO -->
+                <div class="lg:col-span-3 p-6 rounded-3xl glass-card border border-emerald-500/35 hover:border-emerald-400/70 transition-all shadow-xl flex flex-col justify-between gap-5">
+                    <div class="space-y-3">
+                        <div class="w-12 h-12 rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-600 flex items-center justify-center text-2xl shadow-lg shadow-emerald-600/30">
+                            🎯
+                        </div>
+                        <div>
+                            <h2 class="font-display font-extrabold text-xl text-white mb-1">Modo Solitario</h2>
+                            <p class="text-slate-400 text-xs leading-relaxed">Partida rápida individual para entrenar y superar tu récord personal.</p>
+                            <div class="mt-2 inline-block px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[11px] font-bold">
+                                🏆 Récord: <span id="solo-best-score">0</span> pts
+                            </div>
+                        </div>
+                    </div>
+                    <button id="btn-open-solo-setup" type="button" class="w-full py-3.5 px-4 rounded-2xl bg-slate-800 hover:bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 font-display font-extrabold text-sm transition-all">
+                        Jugar Solo →
+                    </button>
+                </div>
+            </div>
+        </section>
+
+        <!-- ==================== VISTA 2: CONFIGURACIÓN OFFLINE (LOCAL / SOLITARIO) ==================== -->
+        <section id="view-offline-setup" class="hidden animate-pop max-w-2xl mx-auto w-full">
+            <div class="glass-card border border-slate-800 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6">
+                <div class="flex items-center justify-between">
+                    <div>
+                        <span id="offline-setup-subtitle" class="text-xs font-bold uppercase tracking-wider text-amber-400">Modo Local</span>
+                        <h2 id="offline-setup-title" class="font-display font-black text-2xl sm:text-3xl text-white">Configurar Partida</h2>
+                    </div>
+                    <button id="btn-offline-back" type="button" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold transition-colors">
+                        ← Volver
+                    </button>
+                </div>
+
+                <!-- Lista de jugadores locales -->
+                <div id="offline-local-players-box" class="space-y-3 bg-slate-950/70 p-4 rounded-2xl border border-slate-800">
+                    <div class="flex items-center justify-between">
+                        <label class="text-xs font-bold uppercase tracking-wider text-amber-400">Jugadores (2 a 6)</label>
+                        <button id="btn-add-local-player" type="button" class="px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 text-xs font-bold border border-amber-500/30 transition-colors">
+                            + Añadir Jugador
+                        </button>
+                    </div>
+                    <div id="local-players-list" class="space-y-2"></div>
+                </div>
+
+                <!-- Categoría, Rondas y Tiempo -->
+                <div class="space-y-4">
+                    <div>
+                        <label class="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">Categoría</label>
+                        <select id="offline-category-select" class="w-full bg-slate-950 border border-slate-700 focus:border-violet-500 rounded-xl px-4 py-3 text-white font-bold outline-none"></select>
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-4">
+                        <div>
+                            <label class="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">Rondas</label>
+                            <select id="offline-rounds-select" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-3 text-white font-bold outline-none">
+                                <option value="5">5 Rondas</option>
+                                <option value="8">8 Rondas</option>
+                                <option value="10">10 Rondas</option>
+                                <option value="15">15 Rondas</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">Tiempo / Pregunta</label>
+                            <select id="offline-time-select" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-3 text-white font-bold outline-none">
+                                <option value="10">10 segundos</option>
+                                <option value="15" selected>15 segundos</option>
+                                <option value="20">20 segundos</option>
+                            </select>
+                        </div>
+                    </div>
+                </div>
+
+                <button id="btn-start-offline-match" type="button" class="w-full py-4 rounded-2xl bg-gradient-to-r from-amber-500 via-fuchsia-600 to-violet-600 hover:brightness-110 font-display font-black text-lg text-white shadow-xl transition-all">
+                    ¡Comenzar Partida! 🎬
+                </button>
+            </div>
+        </section>
+
+        <!-- ==================== VISTA 3: LOBBY ONLINE (ANFITRIÓN E INVITADOS) ==================== -->
+        <section id="view-lobby" class="hidden animate-pop max-w-4xl mx-auto w-full space-y-5">
+            <!-- Encabezado con Código e Invitación -->
+            <div class="glass-card border border-violet-500/40 rounded-3xl p-6 sm:p-7 shadow-2xl glow-card text-center space-y-4">
+                <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-bold">
+                    <span class="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
+                    Sala Activa en Vivo
+                </div>
+
+                <div class="space-y-2">
+                    <p class="text-slate-400 text-xs uppercase tracking-wider font-bold">Código de la Sala</p>
+                    <div id="lobby-room-code" class="inline-block font-display font-black text-4xl sm:text-6xl tracking-[0.22em] text-amber-400 bg-slate-950 px-7 py-3 rounded-2xl border border-slate-800 select-all">
+                        -----
+                    </div>
+                </div>
+
+                <!-- Botones de Invitación -->
+                <div class="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+                    <button id="btn-copy-code" type="button" class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white text-xs sm:text-sm font-bold transition-all active:scale-95 flex items-center gap-1.5">
+                        <span>📋</span>
+                        <span>Copiar código</span>
+                    </button>
+                    <button id="btn-copy-direct-link" type="button" class="px-4 py-2.5 rounded-xl bg-gradient-to-r from-violet-600 to-fuchsia-600 hover:brightness-110 text-white text-xs sm:text-sm font-bold shadow-lg transition-all active:scale-95 flex items-center gap-1.5">
+                        <span>🔗</span>
+                        <span>Copiar enlace directo</span>
+                    </button>
+                    <button id="btn-share-whatsapp" type="button" class="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-bold shadow-lg transition-all active:scale-95 flex items-center gap-1.5">
+                        <span>💬</span>
+                        <span>Compartir por WhatsApp</span>
+                    </button>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                <!-- Lista de Jugadores Conectados -->
+                <div class="lg:col-span-7 glass-card border border-slate-800 rounded-3xl p-5 sm:p-6 space-y-4">
+                    <div class="flex items-center justify-between">
+                        <h3 class="font-display font-bold text-lg text-white">Jugadores Conectados (<span id="lobby-player-count">1</span>)</h3>
+                        <span class="text-xs text-emerald-400 font-semibold">Sincronizado</span>
+                    </div>
+                    <div id="lobby-players-grid" class="grid grid-cols-1 sm:grid-cols-2 gap-3"></div>
+                </div>
+
+                <!-- Panel de Configuración del Anfitrión / Vista de Invitado -->
+                <div class="lg:col-span-5 glass-card border border-slate-800 rounded-3xl p-5 sm:p-6 flex flex-col justify-between gap-4">
+                    <div class="space-y-4">
+                        <h3 class="font-display font-bold text-lg text-white">Ajustes de la Partida</h3>
+
+                        <!-- Controles editables solo para el Anfitrión -->
+                        <div id="host-settings-form" class="hidden space-y-3.5">
+                            <div>
+                                <label class="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-1.5">Categoría</label>
+                                <select id="lobby-category-select" class="w-full bg-slate-950 border border-slate-700 focus:border-violet-500 rounded-xl px-3.5 py-2.5 text-sm text-white font-bold outline-none"></select>
+                            </div>
+
+                            <div class="grid grid-cols-2 gap-2.5">
+                                <div>
+                                    <label class="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-1.5">Rondas</label>
+                                    <select id="lobby-rounds-select" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-white font-bold outline-none">
+                                        <option value="5">5 Rondas</option>
+                                        <option value="8">8 Rondas</option>
+                                        <option value="10">10 Rondas</option>
+                                        <option value="15">15 Rondas</option>
+                                    </select>
+                                </div>
+                                <div>
+                                    <label class="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-1.5">Tiempo</label>
+                                    <select id="lobby-time-select" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-white font-bold outline-none">
+                                        <option value="10">10s</option>
+                                        <option value="15" selected>15s</option>
+                                        <option value="20">20s</option>
+                                    </select>
+                                </div>
+                            </div>
+
+                            <!-- Botón para desplegar Creador de Preguntas Personalizadas -->
+                            <button type="button" id="btn-toggle-custom-panel" class="w-full py-2.5 px-3 rounded-xl bg-fuchsia-500/15 hover:bg-fuchsia-500/25 border border-fuchsia-500/40 text-fuchsia-200 text-xs font-bold transition-colors flex items-center justify-between">
+                                <span>✍️ Crear preguntas personalizadas</span>
+                                <span class="px-2 py-0.5 rounded-full bg-fuchsia-500/30 text-white"><span id="custom-badge-count">0</span></span>
+                            </button>
+
+                            <!-- Panel Expandible de Preguntas Personalizadas -->
+                            <div id="custom-questions-panel" class="hidden space-y-2.5 p-3.5 rounded-2xl bg-slate-950 border border-fuchsia-500/30">
+                                <input id="custom-q-input" type="text" placeholder="Escribe la pregunta..." class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-fuchsia-400">
+                                <div class="grid grid-cols-1 gap-1.5">
+                                    <div class="flex items-center gap-1.5">
+                                        <input type="radio" name="custom-ans" value="0" checked class="accent-emerald-400">
+                                        <input id="custom-o0" type="text" placeholder="Opción 1" class="flex-1 bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none">
+                                    </div>
+                                    <div class="flex items-center gap-1.5">
+                                        <input type="radio" name="custom-ans" value="1" class="accent-emerald-400">
+                                        <input id="custom-o1" type="text" placeholder="Opción 2" class="flex-1 bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none">
+                                    </div>
+                                    <div class="flex items-center gap-1.5">
+                                        <input type="radio" name="custom-ans" value="2" class="accent-emerald-400">
+                                        <input id="custom-o2" type="text" placeholder="Opción 3" class="flex-1 bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none">
+                                    </div>
+                                    <div class="flex items-center gap-1.5">
+                                        <input type="radio" name="custom-ans" value="3" class="accent-emerald-400">
+                                        <input id="custom-o3" type="text" placeholder="Opción 4" class="flex-1 bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none">
+                                    </div>
+                                </div>
+                                <div class="flex items-center justify-between pt-1">
+                                    <label class="flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
+                                        <input id="custom-only-mode" type="checkbox" class="accent-fuchsia-500">
+                                        <span>Usar solo personalizadas</span>
+                                    </label>
+                                    <button type="button" id="btn-save-custom-q" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold">
+                                        + Añadir
+                                    </button>
+                                </div>
+                                <div id="custom-q-list" class="space-y-1 max-h-28 overflow-y-auto"></div>
+                            </div>
+                        </div>
+
+                        <!-- Resumen de solo lectura para Invitados -->
+                        <div id="guest-settings-summary" class="hidden space-y-2.5 bg-slate-950/80 p-4 rounded-2xl border border-slate-800 text-xs sm:text-sm">
+                            <div class="flex justify-between">
+                                <span class="text-slate-400">Categoría:</span>
+                                <span id="guest-cat-label" class="font-bold text-white text-right">Mezcla Total</span>
+                            </div>
+                            <div class="flex justify-between">
+                                <span class="text-slate-400">Rondas:</span>
+                                <span id="guest-rounds-label" class="font-bold text-amber-400">5</span>
+                            </div>
+                            <div class="flex justify-between">
+                                <span class="text-slate-400">Tiempo por pregunta:</span>
+                                <span id="guest-time-label" class="font-bold text-emerald-400">15s</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div id="lobby-host-start-box" class="hidden pt-2">
+                        <button id="btn-start-online-match" type="button" class="w-full py-3.5 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-600 hover:brightness-110 font-display font-black text-base sm:text-lg text-white shadow-lg shadow-emerald-600/25 transition-all">
+                            ¡Iniciar Partida! 🚀
+                        </button>
+                    </div>
+
+                    <div id="lobby-guest-wait-box" class="hidden p-3.5 rounded-2xl bg-violet-500/15 border border-violet-500/30 text-center text-xs text-violet-200 font-semibold">
+                        ⏳ Esperando a que el anfitrión inicie la partida...
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- ==================== VISTA 4: PANTALLA INTERMEDIA MODO LOCAL ==================== -->
+        <section id="view-local-handoff" class="hidden animate-pop max-w-md mx-auto w-full text-center">
+            <div class="glass-card border border-amber-500/40 rounded-3xl p-8 shadow-2xl space-y-6">
+                <div class="text-xs font-bold uppercase tracking-wider text-amber-400">Pasa el dispositivo</div>
+                <div id="handoff-avatar" class="text-6xl">🐼</div>
+                <div class="space-y-1">
+                    <h2 class="font-display font-black text-3xl text-white">Turno de <span id="handoff-player-name" class="text-amber-400">Jugador 2</span></h2>
+                    <p class="text-slate-400 text-sm">Asegúrate de que nadie más mire la pantalla antes de continuar.</p>
+                </div>
+                <button id="btn-ready-local-turn" type="button" class="w-full py-4 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-600 hover:brightness-110 font-display font-black text-lg text-white shadow-xl transition-all">
+                    ¡Estoy Listo! ⚡
+                </button>
+            </div>
+        </section>
+
+        <!-- ==================== VISTA 5: RONDA DE PREGUNTA EN VIVO ==================== -->
+        <section id="view-question" class="hidden animate-pop max-w-4xl mx-auto w-full space-y-5">
+            <!-- Barra Superior de Ronda y Temporizador -->
+            <div class="glass-card border border-slate-800 rounded-3xl p-4 sm:p-5 space-y-3 shadow-xl">
+                <div class="flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm font-bold">
+                    <div class="flex items-center gap-2">
+                        <span class="px-3 py-1 rounded-xl bg-violet-600/25 border border-violet-500/40 text-violet-200">
+                            Pregunta <span id="q-current-num">1</span>/<span id="q-total-num">5</span>
+                        </span>
+                        <span id="q-category-badge" class="px-3 py-1 rounded-xl bg-slate-800 text-slate-300 truncate max-w-[180px] sm:max-w-xs">
+                            Categoría
+                        </span>
+                    </div>
+
+                    <div id="local-turn-pill" class="hidden px-3 py-1 rounded-xl bg-amber-500/20 border border-amber-500/40 text-amber-300">
+                        Turno: <span id="local-turn-player-label">Jugador 1</span>
+                    </div>
+
+                    <div class="flex items-center gap-3">
+                        <span class="text-slate-400">Respondieron: <strong class="text-white"><span id="q-answered-count">0</span>/<span id="q-total-players-count">1</span></strong></span>
+                        <div class="px-3 py-1 rounded-xl bg-amber-500/20 border border-amber-500/40 text-amber-300 font-display font-black text-base">
+                            ⏱️ <span id="timer-seconds">15</span>s
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Barra visual de tiempo -->
+                <div class="w-full h-2.5 bg-slate-950 rounded-full overflow-hidden">
+                    <div id="timer-bar" class="h-full bg-gradient-to-r from-emerald-400 via-amber-400 to-rose-500 transition-all duration-100" style="width: 100%"></div>
+                </div>
+            </div>
+
+            <!-- Tarjeta de la Pregunta -->
+            <div class="glass-card border border-slate-800 rounded-3xl p-6 sm:p-9 text-center shadow-2xl min-h-[150px] flex items-center justify-center">
+                <h2 id="question-text" class="font-display font-extrabold text-xl sm:text-3xl text-white leading-snug">
+                    ¿Cargando pregunta?
+                </h2>
+            </div>
+
+            <!-- Pulsadores de Respuesta (4 colores + atajos 1-4) -->
+            <div id="answers-grid" class="grid grid-cols-1 sm:grid-cols-2 gap-3.5 sm:gap-4">
+                <button type="button" data-idx="0" class="btn-answer ans-red p-4 sm:p-5 rounded-2xl text-left flex items-center gap-3.5 text-white font-bold text-base sm:text-lg">
+                    <span class="w-9 h-9 rounded-xl bg-black/25 flex items-center justify-center font-display font-black text-sm shrink-0">▲ 1</span>
+                    <span class="answer-label leading-snug">Opción A</span>
+                </button>
+                <button type="button" data-idx="1" class="btn-answer ans-blue p-4 sm:p-5 rounded-2xl text-left flex items-center gap-3.5 text-white font-bold text-base sm:text-lg">
+                    <span class="w-9 h-9 rounded-xl bg-black/25 flex items-center justify-center font-display font-black text-sm shrink-0">◆ 2</span>
+                    <span class="answer-label leading-snug">Opción B</span>
+                </button>
+                <button type="button" data-idx="2" class="btn-answer ans-yellow p-4 sm:p-5 rounded-2xl text-left flex items-center gap-3.5 text-white font-bold text-base sm:text-lg">
+                    <span class="w-9 h-9 rounded-xl bg-black/25 flex items-center justify-center font-display font-black text-sm shrink-0">● 3</span>
+                    <span class="answer-label leading-snug">Opción C</span>
+                </button>
+                <button type="button" data-idx="3" class="btn-answer ans-green p-4 sm:p-5 rounded-2xl text-left flex items-center gap-3.5 text-white font-bold text-base sm:text-lg">
+                    <span class="w-9 h-9 rounded-xl bg-black/25 flex items-center justify-center font-display font-black text-sm shrink-0">■ 4</span>
+                    <span class="answer-label leading-snug">Opción D</span>
+                </button>
+            </div>
+
+            <!-- Estado de espera tras responder -->
+            <div id="waiting-others-box" class="hidden glass-card border border-violet-500/40 rounded-3xl p-6 text-center space-y-2">
+                <div class="text-3xl animate-bounce">⚡</div>
+                <h3 class="font-display font-extrabold text-xl text-white">¡Respuesta registrada!</h3>
+                <p class="text-slate-400 text-sm">Esperando a que los demás jugadores respondan o termine el tiempo...</p>
+            </div>
+        </section>
+
+        <!-- ==================== VISTA 6: RESULTADOS DE LA RONDA ==================== -->
+        <section id="view-round-result" class="hidden animate-pop max-w-4xl mx-auto w-full space-y-5">
+            <!-- Banner Personal -->
+            <div id="personal-result-banner" class="rounded-3xl p-5 text-center border border-emerald-500/50 bg-emerald-950/60 shadow-xl">
+                <div id="result-emoji" class="text-4xl mb-1">🎉</div>
+                <h2 id="result-heading" class="font-display font-black text-2xl sm:text-3xl text-white">¡Respuesta Correcta!</h2>
+                <p id="result-points-earned" class="text-sm sm:text-base font-bold mt-1 text-emerald-300">+850 puntos</p>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                <!-- Distribución de Respuestas y Dato Curioso -->
+                <div class="lg:col-span-7 glass-card border border-slate-800 rounded-3xl p-5 sm:p-6 space-y-4">
+                    <h3 class="font-display font-bold text-lg text-white">Respuestas de la Ronda</h3>
+                    <div id="round-bars-container" class="space-y-2.5"></div>
+                    <div class="p-3.5 rounded-2xl bg-violet-500/10 border border-violet-500/25 text-xs sm:text-sm text-violet-200">
+                        <strong class="text-amber-300">💡 ¿Sabías qué?</strong> <span id="round-fun-fact">Dato curioso...</span>
+                    </div>
+                </div>
+
+                <!-- Clasificación Parcial -->
+                <div class="lg:col-span-5 glass-card border border-slate-800 rounded-3xl p-5 sm:p-6 flex flex-col justify-between gap-4">
+                    <div class="space-y-3">
+                        <h3 class="font-display font-bold text-lg text-white">Marcador en Vivo</h3>
+                        <div id="round-leaderboard-list" class="space-y-2 max-h-64 overflow-y-auto"></div>
+                    </div>
+
+                    <div id="next-round-host-area">
+                        <button id="btn-next-round" type="button" class="w-full py-3.5 rounded-2xl bg-gradient-to-r from-violet-600 to-fuchsia-600 hover:brightness-110 font-display font-black text-base text-white shadow-lg transition-all">
+                            Siguiente Ronda →
+                        </button>
+                    </div>
+
+                    <div id="next-round-guest-area" class="hidden p-3 rounded-2xl bg-slate-900 border border-slate-800 text-center text-xs text-slate-400 font-semibold">
+                        ⏳ El anfitrión avanzará a la siguiente ronda...
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- ==================== VISTA 7: PODIO FINAL ==================== -->
+        <section id="view-final" class="hidden animate-pop max-w-3xl mx-auto w-full space-y-6 text-center">
+            <div class="space-y-1">
+                <span class="text-xs font-bold uppercase tracking-widest text-amber-400">Fin del Concurso</span>
+                <h2 class="font-display font-black text-3xl sm:text-5xl text-white">¡Podio de Campeones! 🏆</h2>
+            </div>
+
+            <!-- Podio Visual Top 3 -->
+            <div class="flex items-end justify-center gap-3 sm:gap-5 pt-6 px-2">
+                <!-- 2do Lugar -->
+                <div id="podium-slot-2" class="flex flex-col items-center w-28 sm:w-36">
+                    <div id="podium-avatar-2" class="text-4xl sm:text-5xl mb-1">🐼</div>
+                    <div id="podium-name-2" class="font-bold text-xs sm:text-sm text-white truncate w-full">Jugador 2</div>
+                    <div id="podium-score-2" class="text-xs font-extrabold text-slate-300 mb-2">0 pts</div>
+                    <div class="podium-2 w-full rounded-t-2xl bg-gradient-to-b from-slate-400 to-slate-600 flex items-start justify-center pt-3 font-display font-black text-2xl text-slate-950 shadow-lg">
+                        2°
+                    </div>
+                </div>
+
+                <!-- 1er Lugar -->
+                <div id="podium-slot-1" class="flex flex-col items-center w-32 sm:w-40">
+                    <div class="text-2xl mb-0.5">👑</div>
+                    <div id="podium-avatar-1" class="text-5xl sm:text-6xl mb-1">🦊</div>
+                    <div id="podium-name-1" class="font-bold text-sm sm:text-base text-amber-300 truncate w-full">Jugador 1</div>
+                    <div id="podium-score-1" class="text-xs sm:text-sm font-extrabold text-amber-400 mb-2">0 pts</div>
+                    <div class="podium-1 w-full rounded-t-2xl bg-gradient-to-b from-amber-300 via-amber-500 to-orange-600 flex items-start justify-center pt-3 font-display font-black text-3xl text-slate-950 shadow-xl">
+                        1°
+                    </div>
+                </div>
+
+                <!-- 3er Lugar -->
+                <div id="podium-slot-3" class="flex flex-col items-center w-28 sm:w-36">
+                    <div id="podium-avatar-3" class="text-4xl sm:text-5xl mb-1">🦁</div>
+                    <div id="podium-name-3" class="font-bold text-xs sm:text-sm text-white truncate w-full">Jugador 3</div>
+                    <div id="podium-score-3" class="text-xs font-extrabold text-amber-600 mb-2">0 pts</div>
+                    <div class="podium-3 w-full rounded-t-2xl bg-gradient-to-b from-amber-700 to-amber-900 flex items-start justify-center pt-3 font-display font-black text-2xl text-amber-200 shadow-lg">
+                        3°
+                    </div>
+                </div>
+            </div>
+
+            <!-- Tabla Detallada de Estadísticas -->
+            <div class="glass-card border border-slate-800 rounded-3xl p-5 sm:p-6 text-left space-y-3">
+                <h3 class="font-display font-bold text-base text-slate-300">Resumen de Precisión</h3>
+                <div id="final-stats-list" class="space-y-2"></div>
+            </div>
+
+            <!-- Acciones Finales -->
+            <div class="flex flex-col sm:flex-row gap-3 justify-center">
+                <button id="btn-back-to-lobby" type="button" class="px-6 py-3.5 rounded-2xl bg-gradient-to-r from-violet-600 to-fuchsia-600 hover:brightness-110 font-display font-black text-base text-white shadow-lg transition-all">
+                    🔄 Volver al Lobby
+                </button>
+                <button id="btn-back-home-final" type="button" class="px-6 py-3.5 rounded-2xl bg-slate-800 hover:bg-slate-700 border border-slate-700 font-display font-bold text-base text-slate-200 transition-all">
+                    Menú Principal
+                </button>
+            </div>
+        </section>
+
+    </main>
+
+    <footer class="w-full text-center py-3 text-[11px] text-slate-500">
+        Trivia Blitz • Multijugador en Tiempo Real en Navegador
+    </footer>
+
+    <script>
+        // =========================================================================
+        // 1. MOTOR DE EFECTOS DE SONIDO SINTETIZADOS (WEB AUDIO API)
+        // =========================================================================
+        class SoundEngine {
+            constructor() {
+                this.enabled = true;
+                this.ctx = null;
+            }
+            ensureContext() {
+                if (!this.enabled) return null;
+                if (!this.ctx) {
+                    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                    if (AudioCtx) this.ctx = new AudioCtx();
+                }
+                if (this.ctx && this.ctx.state === 'suspended') {
+                    this.ctx.resume().catch(() => {});
+                }
+                return this.ctx;
+            }
+            playTone(freq, duration = 0.12, type = 'sine', volume = 0.14, delay = 0) {
+                try {
+                    const ctx = this.ensureContext();
+                    if (!ctx) return;
+                    const osc = ctx.createOscillator();
+                    const gain = ctx.createGain();
+                    osc.type = type;
+                    osc.frequency.setValueAtTime(freq, ctx.currentTime + delay);
+                    gain.gain.setValueAtTime(volume, ctx.currentTime + delay);
+                    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + delay + duration);
+                    osc.connect(gain);
+                    gain.connect(ctx.destination);
+                    osc.start(ctx.currentTime + delay);
+                    osc.stop(ctx.currentTime + delay + duration);
+                } catch (e) {}
+            }
+            click() { this.playTone(540, 0.06, 'triangle', 0.12); }
+            tick(urgent = false) { this.playTone(urgent ? 880 : 440, 0.06, 'sine', urgent ? 0.14 : 0.07); }
+            correct() {
+                this.playTone(523.25, 0.12, 'triangle', 0.16, 0);
+                this.playTone(659.25, 0.12, 'triangle', 0.16, 0.08);
+                this.playTone(783.99, 0.22, 'triangle', 0.18, 0.16);
+            }
+            wrong() {
+                this.playTone(240, 0.18, 'sawtooth', 0.12, 0);
+                this.playTone(185, 0.26, 'sawtooth', 0.12, 0.14);
+            }
+            roundEnd() {
+                this.playTone(440, 0.12, 'sine', 0.12, 0);
+                this.playTone(587.33, 0.2, 'sine', 0.14, 0.1);
+            }
+            victory() {
+                [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => {
+                    this.playTone(f, 0.25, 'triangle', 0.18, i * 0.11);
+                });
+            }
+        }
+        const sfx = new SoundEngine();
+
+        // =========================================================================
+        // 2. BANCO INTEGRADO DE 120+ PREGUNTAS ÚNICAS EN ESPAÑOL
+        // =========================================================================
+        const CATEGORIES = [
+            "Mezcla Total (Todas)",
+            "Videojuegos y Cultura Geek",
+            "Música y Rock/Metal",
+            "Cine, Series y Anime",
+            "Ciencia y Tecnología",
+            "Historia y Geografía",
+            "Deportes y Curiosidades"
+        ];
+
+        const QUESTION_BANK = [
+            // --- VIDEOJUEGOS Y CULTURA GEEK (21) ---
+            { category: "Videojuegos y Cultura Geek", q: "¿Cuál es el videojuego más vendido de todos los tiempos?", options: ["Tetris", "Minecraft", "Grand Theft Auto V", "Wii Sports"], answer: 1, fact: "Minecraft ha superado las 300 millones de copias vendidas en todas las plataformas." },
+            { category: "Videojuegos y Cultura Geek", q: "¿Cómo se llamaba originalmente Mario en su debut en 'Donkey Kong' (1981)?", options: ["Jumpman", "Super Plumber", "Red Luigi", "Mr. Video"], answer: 0, fact: "Fue rebautizado como Mario en honor a Mario Segale, el arrendador de las oficinas de Nintendo en EE.UU." },
+            { category: "Videojuegos y Cultura Geek", q: "¿Cómo se llama el héroe protagonista de 'The Legend of Zelda'?", options: ["Zelda", "Ganon", "Link", "Epona"], answer: 2, fact: "Zelda es el nombre de la princesa de Hyrule; el aventurero de túnica verde se llama Link." },
+            { category: "Videojuegos y Cultura Geek", q: "¿Qué compañía lanzó la consola PlayStation original en 1994?", options: ["Sega", "Nintendo", "Sony", "Microsoft"], answer: 2, fact: "Surgió tras un acuerdo fallido entre Sony y Nintendo para crear un lector de CD para Super Nintendo." },
+            { category: "Videojuegos y Cultura Geek", q: "¿De qué color es el fantasma 'Blinky' en Pac-Man?", options: ["Azul", "Rosa", "Naranja", "Rojo"], answer: 3, fact: "Blinky (rojo) persigue directamente a Pac-Man, mientras los otros tres fantasmas usan patrones de emboscada." },
+            { category: "Videojuegos y Cultura Geek", q: "¿Qué battle royale lanza a 100 jugadores desde un autobús volador?", options: ["PUBG", "Apex Legends", "Fortnite", "Warzone"], answer: 2, fact: "Lanzado por Epic Games en 2017, marcó un antes y un después con sus conciertos virtuales en vivo." },
+            { category: "Videojuegos y Cultura Geek", q: "¿Cuál es la mascota oficial de SEGA creada en 1991?", options: ["Tails", "Knuckles", "Sonic the Hedgehog", "Crash Bandicoot"], answer: 2, fact: "Sonic fue diseñado específicamente para demostrar la velocidad de procesamiento de la consola Sega Genesis." },
+            { category: "Videojuegos y Cultura Geek", q: "¿En qué franquicia capturas criaturas usando Poké Balls?", options: ["Digimon", "Pokémon", "Monster Hunter", "Yo-kai Watch"], answer: 1, fact: "Satoshi Tajiri creó Pokémon inspirado en su afición infantil de coleccionar insectos." },
+            { category: "Videojuegos y Cultura Geek", q: "¿Qué estudio polaco desarrolló 'The Witcher 3' y 'Cyberpunk 2077'?", options: ["Bethesda", "CD Projekt Red", "BioWare", "Ubisoft"], answer: 1, fact: "The Witcher 3 ganó más de 250 premios a Juego del Año tras su estreno en 2015." },
+            { category: "Videojuegos y Cultura Geek", q: "¿Cómo se llama el protagonista con armadura verde de la saga 'Halo'?", options: ["Marcus Fenix", "Commander Shepard", "Master Chief (Jefe Maestro)", "Doom Slayer"], answer: 2, fact: "Su código de identificación es Spartan John-117." },
+            { category: "Videojuegos y Cultura Geek", q: "¿Qué bloque en Minecraft es indestructible en modo Supervivencia?", options: ["Obsidiana", "Piedra base (Bedrock)", "Bloque de diamante", "Piedra del End"], answer: 1, fact: "La piedra base forma el límite inferior del mundo en el Overworld." },
+            { category: "Videojuegos y Cultura Geek", q: "¿En qué año salió al mercado la consola Nintendo Switch?", options: ["2015", "2017", "2019", "2020"], answer: 1, fact: "Debutó el 3 de marzo de 2017 junto con 'The Legend of Zelda: Breath of the Wild'." },
+            { category: "Videojuegos y Cultura Geek", q: "¿Cómo se llama la ciudad principal de 'Grand Theft Auto V'?", options: ["Vice City", "Liberty City", "Los Santos", "Night City"], answer: 2, fact: "Los Santos está inspirada arquitectónicamente en la ciudad de Los Ángeles." },
+            { category: "Videojuegos y Cultura Geek", q: "¿Qué juego de FromSoftware popularizó el género 'Soulslike'?", options: ["Dark Souls", "Skyrim", "God of War", "Devil May Cry"], answer: 0, fact: "Su director Hidetaka Miyazaki diseñó el sistema multijugador asíncrono tras quedarse atascado en la nieve." },
+            { category: "Videojuegos y Cultura Geek", q: "¿Cuántos cuadros tiene cada pieza estándar en Tetris?", options: ["3", "4", "5", "6"], answer: 1, fact: "El nombre Tetris une el prefijo griego 'tetra' (cuatro) con 'tenis', deporte favorito de su creador." },
+            { category: "Videojuegos y Cultura Geek", q: "¿En qué juego aparecen impostores saboteando una nave espacial?", options: ["Fall Guys", "Among Us", "Lethal Company", "Subnautica"], answer: 1, fact: "Fue lanzado en 2018 por solo tres desarrolladores y explotó en popularidad mundial en 2020." },
+            { category: "Videojuegos y Cultura Geek", q: "¿Cuál es el nombre de la arqueóloga protagonista de 'Tomb Raider'?", options: ["Jill Valentine", "Lara Croft", "Samus Aran", "Aloy"], answer: 1, fact: "Lara Croft posee múltiples récords Guinness como la heroína de videojuegos más reconocida." },
+            { category: "Videojuegos y Cultura Geek", q: "¿Cómo se llama el protagonista espartano de 'God of War'?", options: ["Ares", "Kratos", "Perseo", "Zeus"], answer: 1, fact: "En la trilogía original se enfrentó a los dioses del Olimpo y en 2018 viajó a la mitología nórdica." },
+            { category: "Videojuegos y Cultura Geek", q: "¿Qué personaje rosa de Nintendo absorbe enemigos para copiar sus poderes?", options: ["Jigglypuff", "Kirby", "Yoshi", "Ditto"], answer: 1, fact: "Fue creado por Masahiro Sakurai cuando tenía apenas 19 años." },
+            { category: "Videojuegos y Cultura Geek", q: "¿En qué videojuego conducen coches propulsados por cohetes para jugar fútbol?", options: ["Gran Turismo", "Rocket League", "Need for Speed", "Forza Horizon"], answer: 1, fact: "Es la secuela directa de un juego de PS3 llamado Supersonic Acrobatic Rocket-Powered Battle-Cars." },
+            { category: "Videojuegos y Cultura Geek", q: "¿Qué lenguaje de programación tiene una taza de café como logotipo?", options: ["Python", "Java", "C++", "Ruby"], answer: 1, fact: "Java recibió su nombre en honor al café de la isla de Java que bebían sus creadores en Sun Microsystems." },
+
+            // --- MÚSICA Y ROCK/METAL (21) ---
+            { category: "Música y Rock/Metal", q: "¿Qué banda lanzó el legendario álbum 'Master of Puppets' en 1986?", options: ["Megadeth", "Metallica", "Slayer", "Anthrax"], answer: 1, fact: "Fue el primer álbum de thrash metal seleccionado para ser preservado en la Biblioteca del Congreso de EE.UU." },
+            { category: "Música y Rock/Metal", q: "¿Quién es conocido mundialmente como el 'Rey del Pop'?", options: ["Elvis Presley", "Prince", "Michael Jackson", "Freddie Mercury"], answer: 2, fact: "Su álbum 'Thriller' (1982) sigue siendo el disco más vendido de la historia." },
+            { category: "Música y Rock/Metal", q: "¿De qué ciudad británica era originaria la banda The Beatles?", options: ["Londres", "Mánchester", "Liverpool", "Birmingham"], answer: 2, fact: "El aeropuerto internacional de Liverpool lleva el nombre de John Lennon." },
+            { category: "Música y Rock/Metal", q: "¿Qué banda británica pionera del heavy metal tuvo a Ozzy Osbourne como vocalista?", options: ["Iron Maiden", "Judas Priest", "Black Sabbath", "Motörhead"], answer: 2, fact: "Tony Iommi perdió las puntas de dos dedos en un accidente industrial y creó prótesis caseras para seguir tocando." },
+            { category: "Música y Rock/Metal", q: "¿Quién fue el vocalista principal de la banda británica Queen?", options: ["David Bowie", "Freddie Mercury", "Elton John", "Robert Plant"], answer: 1, fact: "Freddie Mercury diseñó el logotipo oficial de Queen aprovechando sus estudios de diseño gráfico." },
+            { category: "Música y Rock/Metal", q: "¿Qué mascota esquelética aparece en todas las portadas de Iron Maiden?", options: ["Vic Rattlehead", "Eddie", "Snaggletooth", "Jack O. Lantern"], answer: 1, fact: "Eddie debutó en el sencillo 'Running Free' en 1980 diseñado por el artista Derek Riggs." },
+            { category: "Música y Rock/Metal", q: "¿Qué banda de grunge lanzó el icónico álbum 'Nevermind' en 1991?", options: ["Pearl Jam", "Soundgarden", "Nirvana", "Alice in Chains"], answer: 2, fact: "La canción 'Smells Like Teen Spirit' llevó el rock alternativo a la cima de las listas mundiales." },
+            { category: "Música y Rock/Metal", q: "¿Cuántas cuerdas tiene una guitarra eléctrica o española estándar?", options: ["4", "5", "6", "7"], answer: 2, fact: "Su afinación tradicional de grave a agudo es Mi, La, Re, Sol, Si, Mi." },
+            { category: "Música y Rock/Metal", q: "¿Qué banda de rock lanzó 'The Dark Side of the Moon' en 1973?", options: ["Led Zeppelin", "Pink Floyd", "The Rolling Stones", "AC/DC"], answer: 1, fact: "Permaneció en la lista Billboard 200 durante más de 900 semanas." },
+            { category: "Música y Rock/Metal", q: "¿Qué banda australiana de hard rock creó 'Back in Black' y 'Thunderstruck'?", options: ["INXS", "AC/DC", "Silverchair", "Wolfmother"], answer: 1, fact: "Los hermanos Young tomaron el nombre AC/DC de una etiqueta en la máquina de coser de su hermana." },
+            { category: "Música y Rock/Metal", q: "¿Quién fue el líder y vocalista de la banda argentina Soda Stereo?", options: ["Charly García", "Gustavo Cerati", "Andrés Calamaro", "Fito Páez"], answer: 1, fact: "Soda Stereo fue la primera banda de rock en español en realizar una gira continental masiva." },
+            { category: "Música y Rock/Metal", q: "¿Qué compositor clásico escribió la 'Novena Sinfonía' estando completamente sordo?", options: ["Wolfgang Amadeus Mozart", "Ludwig van Beethoven", "Johann Sebastian Bach", "Frédéric Chopin"], answer: 1, fact: "Al terminar el estreno en 1824, tuvieron que girarlo para que viera los aplausos del público." },
+            { category: "Música y Rock/Metal", q: "¿Qué banda estadounidense de nu-metal usa máscaras únicas para cada integrante?", options: ["Korn", "Slipknot", "System of a Down", "Deftones"], answer: 1, fact: "Formada en Iowa en 1995, la banda cuenta con nueve integrantes incluyendo dos percusionistas personalizados." },
+            { category: "Música y Rock/Metal", q: "¿Cuántas teclas blancas y negras tiene un piano acústico estándar?", options: ["66 teclas", "76 teclas", "88 teclas", "96 teclas"], answer: 2, fact: "Consta de 52 teclas blancas y 36 teclas negras." },
+            { category: "Música y Rock/Metal", q: "¿Qué grupo sueco triunfó mundialmente con 'Dancing Queen' y 'Mamma Mia'?", options: ["Roxette", "ABBA", "Ace of Base", "Europe"], answer: 1, fact: "El nombre ABBA es un acrónimo formado por las iniciales de Agnetha, Björn, Benny y Anni-Frid." },
+            { category: "Música y Rock/Metal", q: "¿Qué guitarrista es famoso por su sombrero de copa y sus solos en Guns N' Roses?", options: ["Jimmy Page", "Slash", "Eddie Van Halen", "Angus Young"], answer: 1, fact: "El riff inicial de 'Sweet Child O' Mine' nació como un simple ejercicio de calentamiento de dedos de Slash." },
+            { category: "Música y Rock/Metal", q: "¿Qué banda británica liderada por Chris Martin canta 'Yellow' y 'Viva La Vida'?", options: ["Oasis", "Radiohead", "Coldplay", "Muse"], answer: 2, fact: "En sus giras utilizan pistas de baile cinéticas para generar electricidad con los saltos del público." },
+            { category: "Música y Rock/Metal", q: "¿Cuál es el nombre real del artista puertorriqueño Bad Bunny?", options: ["Benito Antonio Martínez Ocasio", "Ramón Luis Ayala", "Juan Carlos Ozuna", "José Álvaro Osorio"], answer: 0, fact: "Trabajaba en un supermercado en Puerto Rico mientras subía sus primeras canciones a SoundCloud." },
+            { category: "Música y Rock/Metal", q: "¿Qué banda de rock progresivo canadiense es famosa por el baterista Neil Peart y 'Tom Sawyer'?", options: ["Rush", "Triumph", "Saga", "The Guess Who"], answer: 0, fact: "Neil Peart era considerado uno de los bateristas más técnicos e influyentes de la historia del rock." },
+            { category: "Música y Rock/Metal", q: "¿Qué banda alemana de metal industrial es conocida por sus espectáculos con pirotecnia y 'Du Hast'?", options: ["Scorpions", "Rammstein", "Kreator", "Helloween"], answer: 1, fact: "Su vocalista Till Lindemann obtuvo licencia oficial de pirotécnico tras varios incidentes en sus primeros shows." },
+            { category: "Música y Rock/Metal", q: "¿Qué grupo de K-Pop está integrado por RM, Jin, SUGA, j-hope, Jimin, V y Jung Kook?", options: ["EXO", "BLACKPINK", "BTS", "Stray Kids"], answer: 2, fact: "BTS significa 'Bangtan Sonyeondan', que se traduce como 'Boy Scouts a prueba de balas'." },
+
+            // --- CINE, SERIES Y ANIME (21) ---
+            { category: "Cine, Series y Anime", q: "¿Cuál fue el primer largometraje animado completamente por computadora de Pixar?", options: ["Bichos", "Monsters, Inc.", "Toy Story", "Buscando a Nemo"], answer: 2, fact: "Estrenada en 1995, Toy Story recibió un Premio Óscar especial por su avance tecnológico." },
+            { category: "Cine, Series y Anime", q: "¿Cómo se llama el protagonista de 'Dragon Ball' criado en la Tierra por el abuelo Gohan?", options: ["Vegeta", "Goku", "Gohan", "Trunks"], answer: 1, fact: "Su nombre saiyajin original es Kakarotto, un juego de palabras con la palabra 'zanahoria' en inglés." },
+            { category: "Cine, Series y Anime", q: "¿Qué actor interpreta a Tony Stark / Iron Man en el Universo Cinematográfico de Marvel?", options: ["Chris Evans", "Robert Downey Jr.", "Mark Ruffalo", "Chris Hemsworth"], answer: 1, fact: "Su frase final 'Yo soy Iron Man' en 2008 fue improvisada en el set." },
+            { category: "Cine, Series y Anime", q: "¿Qué anime sigue a Tanjiro Kamado buscando una cura para su hermana Nezuko?", options: ["Jujutsu Kaisen", "Demon Slayer (Kimetsu no Yaiba)", "Bleach", "Chainsaw Man"], answer: 1, fact: "La película 'Mugen Train' se convirtió en la cinta japonesa más taquillera de la historia." },
+            { category: "Cine, Series y Anime", q: "¿Cuál es la película más taquillera de la historia del cine?", options: ["Avengers: Endgame", "Titanic", "Avatar", "Jurassic World"], answer: 2, fact: "Dirigida por James Cameron en 2009, supera los 2,920 millones de dólares en taquilla." },
+            { category: "Cine, Series y Anime", q: "¿Qué serie española de atracadores usa nombres de ciudades como Tokio y Berlín?", options: ["Élite", "Vis a Vis", "La Casa de Papel", "El Ministerio del Tiempo"], answer: 2, fact: "Las máscaras utilizadas por los atracadores rinden homenaje al pintor Salvador Dalí." },
+            { category: "Cine, Series y Anime", q: "¿Quién dirigió 'El laberinto del fauno' y 'Pinocho' (2022)?", options: ["Alfonso Cuarón", "Alejandro G. Iñárritu", "Guillermo del Toro", "Pedro Almodóvar"], answer: 2, fact: "Guillermo del Toro ha ganado tres premios Óscar a lo largo de su carrera." },
+            { category: "Cine, Series y Anime", q: "¿Cómo se llama el profesor de química protagonista de 'Breaking Bad'?", options: ["Jesse Pinkman", "Saul Goodman", "Walter White", "Gus Fring"], answer: 2, fact: "El título 'Breaking Bad' es una expresión del sur de EE.UU. que significa 'desviarse hacia el mal camino'." },
+            { category: "Cine, Series y Anime", q: "¿Qué película de Studio Ghibli ganó el Óscar a Mejor Película Animada en 2003?", options: ["Mi vecino Totoro", "La princesa Mononoke", "El viaje de Chihiro", "El castillo ambulante"], answer: 2, fact: "Hayao Miyazaki escribió la película sin un guion previo terminado, dibujando escenas sobre la marcha." },
+            { category: "Cine, Series y Anime", q: "¿Cómo se llama la cafetería donde se reúnen los personajes de 'Friends'?", options: ["MacLaren's", "Central Perk", "Luke's Diner", "Monk's Café"], answer: 1, fact: "El famoso sofá naranja de Central Perk fue rescatado de un almacén de utilería de Warner Bros." },
+            { category: "Cine, Series y Anime", q: "¿Qué joven pirata de goma busca el tesoro legendario en 'One Piece'?", options: ["Roronoa Zoro", "Monkey D. Luffy", "Naruto Uzumaki", "Ichigo Kurosaki"], answer: 1, fact: "Eiichiro Oda posee el récord Guinness por la mayor cantidad de copias publicadas de un cómic por un solo autor." },
+            { category: "Cine, Series y Anime", q: "¿En qué año se estrenó la primera película de 'Harry Potter y la piedra filosofal'?", options: ["1999", "2001", "2003", "2005"], answer: 1, fact: "Se construyó un Gran Comedor real con mesas de piedra auténticas en los estudios Leavesden." },
+            { category: "Cine, Series y Anime", q: "¿Cómo se llama el cuaderno sobrenatural que usa Light Yagami en 'Death Note'?", options: ["Grimorio Negro", "Death Note", "Libro de Shinigami", "Diario del Futuro"], answer: 1, fact: "El shinigami Ryuk dejó caer el cuaderno al mundo humano simplemente porque estaba aburrido." },
+            { category: "Cine, Series y Anime", q: "¿Qué objeto hace girar Cobb en 'Inception' (El Origen) para saber si está soñando?", options: ["Un dado", "Una moneda", "Un trompo (tótem)", "Un reloj de bolsillo"], answer: 2, fact: "Si el trompo sigue girando indefinidamente sin caer, significa que se encuentra dentro de un sueño." },
+            { category: "Cine, Series y Anime", q: "¿Cómo se llama el pueblo ficticio donde ocurren los misterios de 'Stranger Things'?", options: ["Springfield", "Hawkins", "Riverdale", "Derry"], answer: 1, fact: "Los hermanos Duffer se inspiraron en las novelas de Stephen King y el cine ochentero de Spielberg." },
+            { category: "Cine, Series y Anime", q: "¿Qué película surcoreana ganó 4 premios Óscar incluyendo Mejor Película en 2020?", options: ["Oldboy", "Tren a Busan", "Parásitos (Parasite)", "La doncella"], answer: 2, fact: "Fue la primera película de habla no inglesa en ganar el Óscar a Mejor Película." },
+            { category: "Cine, Series y Anime", q: "¿Cómo se llama el continente ficticio principal de 'Game of Thrones'?", options: ["Tierra Media", "Poniente (Westeros)", "Narnia", "Tamriel"], answer: 1, fact: "El muro de hielo del norte mide 700 pies de altura en la historia." },
+            { category: "Cine, Series y Anime", q: "¿En qué película un DeLorean modificado sirve como máquina del tiempo?", options: ["Terminator", "Volver al Futuro", "Matrix", "Blade Runner"], answer: 1, fact: "El coche necesita alcanzar las 88 millas por hora para activar el condensador de flujo." },
+            { category: "Cine, Series y Anime", q: "¿Qué pastilla elige Neo en 'The Matrix' para descubrir la verdad?", options: ["Pastilla azul", "Pastilla roja", "Pastilla verde", "Pastilla amarilla"], answer: 1, fact: "Los famosos códigos verdes que caen en pantalla son recetas de sushi escaneadas de un libro japonés." },
+            { category: "Cine, Series y Anime", q: "¿En qué anime la humanidad vive rodeada por enormes murallas para protegerse de gigantes?", options: ["Fullmetal Alchemist", "Attack on Titan (Shingeki no Kyojin)", "Tokyo Ghoul", "Hunter x Hunter"], answer: 1, fact: "Las murallas María, Rose y Sina tienen 50 metros de altura." },
+            { category: "Cine, Series y Anime", q: "¿Qué serie animada tiene a Homer, Marge, Bart, Lisa y Maggie?", options: ["Padre de Familia", "Los Simpson", "Futurama", "South Park"], answer: 1, fact: "Es la serie de televisión guionizada en horario estelar más longeva de la historia de EE.UU." },
+
+            // --- CIENCIA Y TECNOLOGÍA (20) ---
+            { category: "Ciencia y Tecnología", q: "¿Cuál es el planeta más caliente del sistema solar?", options: ["Mercurio", "Venus", "Marte", "Júpiter"], answer: 1, fact: "Su densa atmósfera de dióxido de carbono atrapa el calor generando temperaturas de unos 465 °C." },
+            { category: "Ciencia y Tecnología", q: "¿Qué partícula subatómica tiene carga eléctrica negativa?", options: ["Protón", "Neutrón", "Electrón", "Positrón"], answer: 2, fact: "Los electrones orbitan alrededor del núcleo atómico y son responsables de la corriente eléctrica." },
+            { category: "Ciencia y Tecnología", q: "¿Cuántos cromosomas tiene una célula somática humana normal?", options: ["23", "44", "46", "48"], answer: 2, fact: "Están agrupados en 23 pares; heredamos 23 de nuestra madre y 23 de nuestro padre." },
+            { category: "Ciencia y Tecnología", q: "¿Cuál es la velocidad aproximada de la luz en el vacío?", options: ["300,000 km/s", "150,000 km/s", "30,000 km/s", "3,000 km/s"], answer: 0, fact: "A esa velocidad, un rayo de luz podría dar 7.5 vueltas alrededor de la Tierra en un solo segundo." },
+            { category: "Ciencia y Tecnología", q: "¿Qué gas constituye alrededor del 78% de la atmósfera terrestre?", options: ["Oxígeno", "Dióxido de carbono", "Nitrógeno", "Argón"], answer: 2, fact: "El oxígeno representa aproximadamente el 21% y el 1% restante son otros gases." },
+            { category: "Ciencia y Tecnología", q: "¿Cómo se llamó el primer satélite artificial puesto en órbita en 1957?", options: ["Apollo 1", "Explorer 1", "Sputnik 1", "Vostok 1"], answer: 2, fact: "Emitía un pitido de radio que pudo ser captado por radioaficionados de todo el planeta." },
+            { category: "Ciencia y Tecnología", q: "¿Cuál es el único metal que es líquido a temperatura ambiente?", options: ["Galio", "Mercurio", "Cesio", "Plomo"], answer: 1, fact: "Su punto de fusión es de -38.8 °C, por eso se utilizaba en termómetros tradicionales." },
+            { category: "Ciencia y Tecnología", q: "¿Qué planeta tiene la luna más grande del sistema solar llamada Ganímedes?", options: ["Saturno", "Júpiter", "Urano", "Neptuno"], answer: 1, fact: "Ganímedes tiene un diámetro mayor que el del planeta Mercurio." },
+            { category: "Ciencia y Tecnología", q: "¿Qué elemento químico tiene el símbolo 'Au' en la tabla periódica?", options: ["Plata", "Argón", "Oro", "Aluminio"], answer: 2, fact: "El símbolo proviene del latín 'aurum', que significa 'amanecer brillante'." },
+            { category: "Ciencia y Tecnología", q: "¿Qué órgano humano consume aproximadamente el 20% de la energía total del cuerpo?", options: ["El corazón", "El hígado", "El cerebro", "Los riñones"], answer: 2, fact: "Contiene cerca de 86,000 millones de neuronas conectadas entre sí." },
+            { category: "Ciencia y Tecnología", q: "¿Cuál es la estrella más cercana a la Tierra después del Sol?", options: ["Sirio", "Próxima Centauri", "Betelgeuse", "Vega"], answer: 1, fact: "Se encuentra a 4.24 años luz de distancia de nuestro sistema solar." },
+            { category: "Ciencia y Tecnología", q: "¿Qué científico formuló las tres leyes del movimiento y la ley de gravitación universal?", options: ["Albert Einstein", "Isaac Newton", "Galileo Galilei", "Nikola Tesla"], answer: 1, fact: "Newton también inventó el primer telescopio reflector funcional." },
+            { category: "Ciencia y Tecnología", q: "¿Qué significan las siglas 'ADN'?", options: ["Ácido Desoxirribonucleico", "Ácido Dinámico Nuclear", "Átomo Doble Neutro", "Alianza De Nucleótidos"], answer: 0, fact: "Los seres humanos compartimos aproximadamente el 99.9% de nuestro ADN entre nosotros." },
+            { category: "Ciencia y Tecnología", q: "¿Qué significan las siglas 'CPU' en informática?", options: ["Central Processing Unit", "Computer Personal Utility", "Core Program Unit", "Central Power User"], answer: 0, fact: "Es el cerebro encargado de interpretar y ejecutar las instrucciones de los programas." },
+            { category: "Ciencia y Tecnología", q: "¿Cuál es la unidad básica de medida de la resistencia eléctrica?", options: ["Voltio", "Amperio", "Ohmio", "Vatio"], answer: 2, fact: "Lleva el nombre del físico alemán Georg Simon Ohm y se representa con la letra griega omega (Ω)." },
+            { category: "Ciencia y Tecnología", q: "¿Qué telescopio espacial infrarrojo fue lanzado en diciembre de 2021?", options: ["Hubble", "James Webb", "Kepler", "Spitzer"], answer: 1, fact: "Su espejo principal está compuesto por 18 segmentos hexagonales de berilio recubiertos de oro." },
+            { category: "Ciencia y Tecnología", q: "¿Qué proceso utilizan las plantas para convertir la luz solar en energía química?", options: ["Respiración celular", "Fotosíntesis", "Fermentación", "Osmosis"], answer: 1, fact: "Gracias a la fotosíntesis las plantas absorben CO2 y liberan el oxígeno que respiramos." },
+            { category: "Ciencia y Tecnología", q: "¿Cuántos bits conforman un Byte estándar?", options: ["4 bits", "8 bits", "16 bits", "32 bits"], answer: 1, fact: "Un byte puede representar 256 valores diferentes (de 0 a 255)." },
+            { category: "Ciencia y Tecnología", q: "¿Qué médica y física ganó dos Premios Nobel en distintas ciencias (Física y Química)?", options: ["Rosalind Franklin", "Marie Curie", "Jane Goodall", "Lise Meitner"], answer: 1, fact: "Descubrió los elementos radiactivos polonio y radio." },
+            { category: "Ciencia y Tecnología", q: "¿Quién es considerada la primera programadora de computadoras de la historia?", options: ["Grace Hopper", "Ada Lovelace", "Margaret Hamilton", "Hedy Lamarr"], answer: 1, fact: "En 1843 escribió el primer algoritmo destinado a ser procesado por la máquina analítica de Charles Babbage." },
+
+            // --- HISTORIA Y GEOGRAFÍA (20) ---
+            { category: "Historia y Geografía", q: "¿Qué país tiene la mayor cantidad de islas en el mundo?", options: ["Indonesia", "Filipinas", "Suecia", "Canadá"], answer: 2, fact: "Suecia posee más de 267,500 islas, aunque menos de mil están habitadas." },
+            { category: "Historia y Geografía", q: "¿Qué ciudad es conocida históricamente como 'La Ciudad Eterna'?", options: ["Atenas", "Estambul", "Roma", "Jerusalén"], answer: 2, fact: "Los antiguos romanos creían que sin importar lo que ocurriera, Roma perduraría por siempre." },
+            { category: "Historia y Geografía", q: "¿En qué año cayó el Muro de Berlín?", options: ["1985", "1987", "1989", "1991"], answer: 2, fact: "El 9 de noviembre de 1989 miles de berlineses derribaron el muro tras 28 años de división." },
+            { category: "Historia y Geografía", q: "¿Cuál es el río más caudaloso del mundo?", options: ["Río Nilo", "Río Amazonas", "Río Yangtsé", "Río Misisipi"], answer: 1, fact: "El Amazonas descarga en el océano más agua que los siguientes siete ríos más grandes juntos." },
+            { category: "Historia y Geografía", q: "¿En qué país se encuentra la antigua ciudad inca de Machu Picchu?", options: ["Bolivia", "Ecuador", "Perú", "Chile"], answer: 2, fact: "Fue construida en el siglo XV a más de 2,430 metros sobre el nivel del mar." },
+            { category: "Historia y Geografía", q: "¿Cuál es el país más pequeño del mundo por superficie?", options: ["Mónaco", "San Marino", "Ciudad del Vaticano", "Liechtenstein"], answer: 2, fact: "Mide apenas 0.44 kilómetros cuadrados y está rodeado completamente por Roma." },
+            { category: "Historia y Geografía", q: "¿Cuál es la capital de Australia?", options: ["Sídney", "Melbourne", "Canberra", "Perth"], answer: 2, fact: "Canberra fue diseñada en 1908 como punto intermedio para resolver la rivalidad entre Sídney y Melbourne." },
+            { category: "Historia y Geografía", q: "¿Qué estrecho separa Europa de África?", options: ["Estrecho de Bering", "Estrecho de Gibraltar", "Estrecho de Ormuz", "Canal de Suez"], answer: 1, fact: "En su parte más estrecha solo hay 14.4 kilómetros de mar entre España y Marruecos." },
+            { category: "Historia y Geografía", q: "¿Cuál es la cordillera continental más larga del planeta?", options: ["El Himalaya", "Los Alpes", "La Cordillera de los Andes", "Las Montañas Rocosas"], answer: 2, fact: "Los Andes recorren unos 7,000 kilómetros atravesando siete países de Sudamérica." },
+            { category: "Historia y Geografía", q: "¿En qué continente se encuentra el desierto del Sahara?", options: ["Asia", "África", "América", "Oceanía"], answer: 1, fact: "Con más de 9 millones de km², tiene casi el mismo tamaño que todo Estados Unidos." },
+            { category: "Historia y Geografía", q: "¿Cuál es el océano más grande y profundo de la Tierra?", options: ["Océano Atlántico", "Océano Índico", "Océano Pacífico", "Océano Ártico"], answer: 2, fact: "Ocupa más de un tercio de la superficie terrestre y alberga la Fosa de las Marianas." },
+            { category: "Historia y Geografía", q: "¿En qué año llegó Cristóbal Colón por primera vez a América?", options: ["1482", "1492", "1502", "1519"], answer: 1, fact: "Desembarcó el 12 de octubre de 1492 en la isla de Guanahani, en las actuales Bahamas." },
+            { category: "Historia y Geografía", q: "¿Qué antigua civilización construyó las pirámides de Guiza?", options: ["Mesopotámica", "Egipcia", "Fenicia", "Persa"], answer: 1, fact: "La Gran Pirámide de Keops fue la estructura más alta hecha por el hombre durante más de 3,800 años." },
+            { category: "Historia y Geografía", q: "¿Cuál es la capital de Japón?", options: ["Kioto", "Osaka", "Tokio", "Yokohama"], answer: 2, fact: "El área metropolitana de Tokio es la aglomeración urbana más poblada del mundo." },
+            { category: "Historia y Geografía", q: "¿Qué civilización mesoamericana construyó la ciudad de Chichén Itzá?", options: ["Azteca", "Maya", "Olmeca", "Inca"], answer: 1, fact: "Durante los equinoccios, la sombra proyectada en la pirámide de Kukulkán simula el descenso de una serpiente." },
+            { category: "Historia y Geografía", q: "¿Qué país regaló la Estatua de la Libertad a Estados Unidos en 1886?", options: ["Reino Unido", "Francia", "España", "Italia"], answer: 1, fact: "Fue diseñada por Frédéric Auguste Bartholdi y su estructura interna la calculó Gustave Eiffel." },
+            { category: "Historia y Geografía", q: "¿Cuál es la montaña más alta del mundo sobre el nivel del mar?", options: ["K2", "Monte Everest", "Kangchenjunga", "Aconcagua"], answer: 1, fact: "Su cima alcanza los 8,848.86 metros de altitud en la cordillera del Himalaya." },
+            { category: "Historia y Geografía", q: "¿Qué emperador francés fue derrotado definitivamente en la batalla de Waterloo en 1815?", options: ["Luis XIV", "Napoleón Bonaparte", "Carlomagno", "Luis XVI"], answer: 1, fact: "Tras Waterloo fue exiliado a la remota isla de Santa Elena en el Atlántico Sur." },
+            { category: "Historia y Geografía", q: "¿Cuál es la capital de Canadá?", options: ["Toronto", "Vancouver", "Ottawa", "Montreal"], answer: 2, fact: "Ottawa está ubicada justo en la frontera entre las provincias de Ontario y Quebec." },
+            { category: "Historia y Geografía", q: "¿Qué canal artificial conecta el océano Atlántico con el océano Pacífico en Centroamérica?", options: ["Canal de Suez", "Canal de Panamá", "Canal de Kiel", "Canal de Corinto"], answer: 1, fact: "Inaugurado en 1914, utiliza un sistema de esclusas para elevar los barcos 26 metros sobre el nivel del mar." },
+
+            // --- DEPORTES Y CURIOSIDADES (20) ---
+            { category: "Deportes y Curiosidades", q: "¿Cuántos jugadores por equipo hay en la cancha durante un partido de fútbol?", options: ["9", "10", "11", "12"], answer: 2, fact: "El reglamento moderno del fútbol se codificó en Inglaterra en 1863." },
+            { category: "Deportes y Curiosidades", q: "¿Qué selección nacional ha ganado más Copas Mundiales de la FIFA?", options: ["Alemania", "Argentina", "Brasil", "Italia"], answer: 2, fact: "Brasil ha conquistado 5 títulos mundiales (1958, 1962, 1970, 1994 y 2002)." },
+            { category: "Deportes y Curiosidades", q: "¿Cuántos corazones tiene un pulpo?", options: ["Uno", "Dos", "Tres", "Cuatro"], answer: 2, fact: "Dos corazones bombean sangre hacia las branquias y el tercero la impulsa al resto del cuerpo." },
+            { category: "Deportes y Curiosidades", q: "¿De qué color es realmente la caja negra de los aviones comerciales?", options: ["Negra", "Naranja brillante", "Amarilla", "Azul cobalto"], answer: 1, fact: "Se pintan de naranja fluorescente para localizarlas fácilmente tras un accidente." },
+            { category: "Deportes y Curiosidades", q: "¿Cada cuántos años se celebran los Juegos Olímpicos de Verano?", options: ["Cada 2 años", "Cada 3 años", "Cada 4 años", "Cada 5 años"], answer: 2, fact: "Los Juegos Olímpicos modernos comenzaron en Atenas en 1896." },
+            { category: "Deportes y Curiosidades", q: "¿Cuál es el hueso más pequeño del cuerpo humano?", options: ["Estribo", "Yunque", "Martillo", "Falange distal"], answer: 0, fact: "El estribo está en el oído medio y mide apenas entre 2.5 y 3 milímetros." },
+            { category: "Deportes y Curiosidades", q: "¿En qué deporte se utiliza el término 'Home Run'?", options: ["Críquet", "Béisbol", "Golf", "Tenis"], answer: 1, fact: "Un 'Grand Slam' ocurre cuando un bateador conecta un home run con las tres bases llenas." },
+            { category: "Deportes y Curiosidades", q: "¿Cuál es el animal terrestre más rápido del planeta?", options: ["León", "Guepardo", "Antílope", "Galgo"], answer: 1, fact: "El guepardo puede alcanzar velocidades de hasta 115 km/h en carreras cortas." },
+            { category: "Deportes y Curiosidades", q: "¿Cuántos puntos vale un tiro libre encestado en baloncesto?", options: ["1 punto", "2 puntos", "3 puntos", "4 puntos"], answer: 0, fact: "Los tiros desde fuera del arco de triple valen 3 puntos y los interiores 2 puntos." },
+            { category: "Deportes y Curiosidades", q: "¿Qué país inventó el deporte del tenis de mesa (ping-pong)?", options: ["China", "Japón", "Inglaterra", "Corea del Sur"], answer: 2, fact: "Nació en la Inglaterra victoriana en la década de 1880 como un pasatiempo de salón tras la cena." },
+            { category: "Deportes y Curiosidades", q: "¿Cuál es el único alimento natural que prácticamente nunca se echa a perder?", options: ["Arroz blanco", "Miel pura de abeja", "Aceite de oliva", "Vinagre"], answer: 1, fact: "Se han hallado vasijas con miel comestible de más de 3,000 años en tumbas egipcias." },
+            { category: "Deportes y Curiosidades", q: "¿Cuántos anillos entrelazados tiene la bandera olímpica?", options: ["4", "5", "6", "7"], answer: 1, fact: "Representan la unión de los cinco continentes habitados del mundo." },
+            { category: "Deportes y Curiosidades", q: "¿Qué deporte practica el jamaicano Usain Bolt, poseedor del récord mundial de los 100 metros?", options: ["Natación", "Atletismo", "Ciclismo", "Salto de longitud"], answer: 1, fact: "Su récord mundial de 9.58 segundos establecido en Berlín 2009 sigue vigente." },
+            { category: "Deportes y Curiosidades", q: "¿Cuántos lados tiene un heptágono?", options: ["Seis", "Siete", "Ocho", "Nueve"], answer: 1, fact: "Las monedas británicas de 20 y 50 peniques tienen forma de heptágono curvo." },
+            { category: "Deportes y Curiosidades", q: "¿En qué superficie se juega el torneo de tenis de Wimbledon?", options: ["Arcilla", "Césped (hierba)", "Cemento", "Moqueta"], answer: 1, fact: "Es el torneo de tenis más antiguo del mundo, disputado desde 1877 en Londres." },
+            { category: "Deportes y Curiosidades", q: "¿Qué animal es incapaz de saltar físicamente debido a la estructura de sus patas?", options: ["Hipopótamo", "Elefante", "Rinoceronte", "Jirafa"], answer: 1, fact: "Los huesos de las patas de los elefantes apuntan hacia abajo sin la elasticidad necesaria para despegar del suelo." },
+            { category: "Deportes y Curiosidades", q: "¿Cuántos hoyos tiene un campo de golf reglamentario estándar?", options: ["9", "12", "18", "24"], answer: 2, fact: "El campo de St Andrews en Escocia estableció el estándar de 18 hoyos en 1764." },
+            { category: "Deportes y Curiosidades", q: "¿Qué juego de mesa se juega en un tablero de 64 casillas blancas y negras?", options: ["Damas chinas", "Ajedrez", "Go", "Backgammon"], answer: 1, fact: "El número de partidas posibles de ajedrez supera la cantidad estimada de átomos en el universo observable." },
+            { category: "Deportes y Curiosidades", q: "¿Qué piloto español ganó dos campeonatos mundiales consecutivos de Fórmula 1 en 2005 y 2006?", options: ["Carlos Sainz", "Fernando Alonso", "Pedro de la Rosa", "Marc Gené"], answer: 1, fact: "Consiguió ambos títulos compitiendo con la escudería Renault." },
+            { category: "Deportes y Curiosidades", q: "¿De qué color es la lengua de una jirafa?", options: ["Rosada", "Azul oscuro / Morada", "Roja", "Blanca"], answer: 1, fact: "Su pigmentación oscura la protege de las quemaduras solares mientras come hojas en lo alto de los árboles." }
+        ];
+
+        const AVATARS = ["🦊", "🐼", "🦁", "🐸", "🐙", "🦄", "🐯", "🐲", "🤖", "👽", "🥷", "🧙‍♂️"];
+
+        // =========================================================================
+        // 3. ESTADO GLOBAL DE LA APLICACIÓN
+        // =========================================================================
+        const state = {
+            mode: 'online', // 'online' | 'local' | 'solo'
+            isHost: false,
+            roomCode: '',
+            playerId: 'tb_' + Math.random().toString(36).substring(2, 10),
+            playerName: '',
+            playerAvatar: '🦊',
+
+            // Red multi-broker MQTT (EMQX + HiveMQ) + BroadcastChannel local
+            mqttClients: [],
+            connectedBrokers: new Set(),
+            seenMsgIds: new Set(),
+            wsBlockedByCsp: false,
+            broadcastBus: null,
+            heartbeatWorker: null,
+            heartbeatFallbackTimer: null,
+            joinRetryInterval: null,
+            joinTimeoutTimer: null,
+
+            // Configuración de sala
+            selectedCategory: "Mezcla Total (Todas)",
+            questionCount: 5,
+            questionTime: 15,
+            customQuestions: [],
+            useOnlyCustom: false,
+
+            // Estado sincronizado de partida
+            phase: 'lobby', // 'lobby' | 'question' | 'reveal' | 'final'
+            questions: [],
+            currentQIndex: 0,
+            questionEndsAt: 0,
+            players: {},
+
+            // Modo Local
+            localPlayers: [
+                { id: 'loc_1', name: 'Jugador 1', avatar: '🦊', score: 0, streak: 0, correctCount: 0, lastAnswer: null, lastPointsEarned: 0 },
+                { id: 'loc_2', name: 'Jugador 2', avatar: '🐼', score: 0, streak: 0, correctCount: 0, lastAnswer: null, lastPointsEarned: 0 }
+            ],
+            localTurnIdx: 0,
+
+            // Temporizadores locales
+            timerInterval: null,
+            questionStartTime: 0,
+            hasAnsweredCurrent: false,
+            lastRenderedPhaseKey: ''
+        };
+
+        // =========================================================================
+        // 4. UTILIDADES DE INTERFAZ Y NAVEGACIÓN
+        // =========================================================================
+        const views = ['home', 'offline-setup', 'lobby', 'local-handoff', 'question', 'round-result', 'final'];
+
+        function showView(viewName) {
+            views.forEach(v => {
+                const el = document.getElementById(`view-${v}`);
+                if (el) el.classList.add('hidden');
+            });
+            const target = document.getElementById(`view-${viewName}`);
+            if (target) {
+                target.classList.remove('hidden');
+                target.classList.remove('animate-pop');
+                void target.offsetWidth;
+                target.classList.add('animate-pop');
+            }
+
+            const btnLeave = document.getElementById('btn-leave-game');
+            const roomPill = document.getElementById('room-pill');
+            if (viewName === 'home') {
+                btnLeave.classList.add('hidden');
+                roomPill.classList.add('hidden');
+            } else {
+                btnLeave.classList.remove('hidden');
+                if (state.mode === 'online' && state.roomCode) {
+                    roomPill.classList.remove('hidden');
+                    roomPill.classList.add('flex');
+                    document.getElementById('header-room-code').textContent = state.roomCode;
+                } else {
+                    roomPill.classList.add('hidden');
+                }
+            }
+        }
+
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toast-container');
+            const toast = document.createElement('div');
+            const colors = {
+                info: 'bg-slate-800/95 border-slate-600 text-white',
+                success: 'bg-emerald-900/95 border-emerald-500 text-emerald-100',
+                error: 'bg-rose-900/95 border-rose-500 text-rose-100',
+                warning: 'bg-amber-900/95 border-amber-500 text-amber-100'
+            };
+            toast.className = `px-4 py-3 rounded-2xl border shadow-2xl text-xs sm:text-sm font-bold text-center backdrop-blur-md transition-all duration-300 ${colors[type] || colors.info}`;
+            toast.textContent = message;
+            container.appendChild(toast);
+            setTimeout(() => {
+                toast.classList.add('opacity-0', '-translate-y-2');
+                setTimeout(() => toast.remove(), 300);
+            }, 3600);
+        }
+
+        function generateCleanRoomCode() {
+            const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+            let code = '';
+            for (let i = 0; i < 5; i++) {
+                code += chars.charAt(Math.floor(Math.random() * chars.length));
+            }
+            return code;
+        }
+
+        function shuffleArray(arr) {
+            const copy = [...arr];
+            for (let i = copy.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [copy[i], copy[j]] = [copy[j], copy[i]];
+            }
+            return copy;
+        }
+
+        function copyTextToClipboard(text) {
+            const temp = document.createElement('textarea');
+            temp.value = text;
+            temp.style.position = 'fixed';
+            temp.style.opacity = '0';
+            document.body.appendChild(temp);
+            temp.select();
+            document.execCommand('copy');
+            document.body.removeChild(temp);
+        }
+
+        // =========================================================================
+        // 5. RED MULTI-BROKER (EMQX + HIVEMQ) + HANDSHAKE ACTIVO + WORKER
+        // =========================================================================
+        const BROKER_ENDPOINTS = [
+            { name: 'EMQX', url: 'wss://broker.emqx.io:8084/mqtt' },
+            { name: 'HiveMQ', url: 'wss://broker.hivemq.com:8884/mqtt' }
+        ];
+
+        function updateServerBadge() {
+            const badge = document.getElementById('server-status-badge');
+            if (state.connectedBrokers.size > 0) {
+                badge.className = "px-3 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-200 text-xs font-bold flex items-center gap-1.5 transition-all";
+                badge.innerHTML = `<span>🟢 En línea (${state.connectedBrokers.size}/2)</span>`;
+            } else if (state.wsBlockedByCsp) {
+                badge.className = "px-3 py-1.5 rounded-xl bg-violet-500/15 border border-violet-500/40 text-violet-200 text-xs font-bold flex items-center gap-1.5 transition-all";
+                badge.innerHTML = `<span>🟣 Modo Vista Previa</span>`;
+            } else {
+                badge.className = "px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-200 text-xs font-bold flex items-center gap-1.5 transition-all hover:brightness-110";
+                badge.innerHTML = `<span>🟡 Conectando nube...</span>`;
+            }
+        }
+
+        function canConstructWebSocket() {
+            try {
+                const probe = new WebSocket('wss://broker.emqx.io:8084/mqtt', 'mqtt');
+                probe.onerror = () => {};
+                probe.close();
+                return true;
+            } catch (err) {
+                return false;
+            }
+        }
+
+        function subscribeActiveRoomOnClient(client) {
+            if (!client || !state.roomCode) return;
+            try {
+                if (state.isHost) {
+                    client.subscribe(`triviablitz_v5/${state.roomCode}/to_host`);
+                    broadcastStateSync();
+                } else {
+                    client.subscribe(`triviablitz_v5/${state.roomCode}/from_host`);
+                }
+            } catch (e) {}
+        }
+
+        function routeIncomingTopicMessage(topic, msg) {
+            if (!msg || typeof msg !== 'object') return;
+
+            // Evitar procesar mensajes duplicados cuando llegan por ambos brokers
+            if (msg._mid) {
+                if (state.seenMsgIds.has(msg._mid)) return;
+                state.seenMsgIds.add(msg._mid);
+                if (state.seenMsgIds.size > 400) {
+                    const first = state.seenMsgIds.values().next().value;
+                    state.seenMsgIds.delete(first);
+                }
+            }
+
+            if (state.isHost && topic === `triviablitz_v5/${state.roomCode}/to_host`) {
+                handleHostIncomingMessage(msg);
+            } else if (!state.isHost && topic === `triviablitz_v5/${state.roomCode}/from_host`) {
+                handleGuestIncomingMessage(msg);
+            }
+        }
+
+        function publishBusMessage(topic, payloadObj) {
+            const enriched = {
+                ...payloadObj,
+                _mid: `${state.playerId}_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`
+            };
+
+            if (state.broadcastBus) {
+                try {
+                    state.broadcastBus.postMessage({ topic, msg: enriched });
+                } catch (e) {}
+            }
+
+            const serialized = JSON.stringify(enriched);
+            state.mqttClients.forEach(({ client }) => {
+                if (client && client.connected) {
+                    try {
+                        client.publish(topic, serialized, { qos: 0, retain: false });
+                    } catch (e) {}
+                }
+            });
+        }
+
+        function initUnifiedMqtt(forceReset = false) {
+            if ('BroadcastChannel' in window && !state.broadcastBus) {
+                try {
+                    state.broadcastBus = new BroadcastChannel('triviablitz_v5_bus');
+                    state.broadcastBus.onmessage = (event) => {
+                        if (event && event.data && event.data.topic) {
+                            routeIncomingTopicMessage(event.data.topic, event.data.msg);
+                        }
+                    };
+                } catch (e) {}
+            }
+
+            if (!canConstructWebSocket()) {
+                state.wsBlockedByCsp = true;
+                updateServerBadge();
+                return;
+            }
+
+            if (typeof mqtt === 'undefined') {
+                setTimeout(() => initUnifiedMqtt(forceReset), 400);
+                return;
+            }
+
+            if (forceReset) {
+                state.mqttClients.forEach(({ client }) => {
+                    try { client.end(true); } catch (e) {}
+                });
+                state.mqttClients = [];
+                state.connectedBrokers.clear();
+            }
+
+            if (state.mqttClients.length > 0) return;
+
+            updateServerBadge();
+
+            BROKER_ENDPOINTS.forEach((ep) => {
+                const clientId = `tb5_${ep.name.toLowerCase()}_${Math.random().toString(36).substring(2, 10)}`;
+                let client;
+                try {
+                    client = mqtt.connect(ep.url, {
+                        clean: true,
+                        connectTimeout: 7000,
+                        reconnectPeriod: 2500,
+                        clientId
+                    });
+                } catch (err) {
+                    return;
+                }
+
+                state.mqttClients.push({ name: ep.name, client });
+
+                client.on('connect', () => {
+                    state.connectedBrokers.add(ep.name);
+                    updateServerBadge();
+                    subscribeActiveRoomOnClient(client);
+                });
+
+                client.on('reconnect', () => {
+                    state.connectedBrokers.delete(ep.name);
+                    updateServerBadge();
+                });
+
+                client.on('offline', () => {
+                    state.connectedBrokers.delete(ep.name);
+                    updateServerBadge();
+                });
+
+                client.on('close', () => {
+                    state.connectedBrokers.delete(ep.name);
+                    updateServerBadge();
+                });
+
+                client.on('error', () => {
+                    state.connectedBrokers.delete(ep.name);
+                    updateServerBadge();
+                });
+
+                client.on('message', (topic, payloadBuffer) => {
+                    try {
+                        const msg = JSON.parse(payloadBuffer.toString());
+                        routeIncomingTopicMessage(topic, msg);
+                    } catch (e) {}
+                });
+            });
+        }
+
+        // Web Worker Blob para latido cada 1800ms (evita que pestañas en segundo plano se duerman)
+        function startHostHeartbeatWorker() {
+            stopHostHeartbeatWorker();
+            try {
+                const workerCode = `
+                    let timer = null;
+                    self.onmessage = function(e) {
+                        if (e.data === 'START') {
+                            if (timer) clearInterval(timer);
+                            timer = setInterval(() => self.postMessage('TICK'), 1800);
+                        } else if (e.data === 'STOP') {
+                            if (timer) clearInterval(timer);
+                            timer = null;
+                        }
+                    };
+                `;
+                const blob = new Blob([workerCode], { type: 'application/javascript' });
+                const url = URL.createObjectURL(blob);
+                const worker = new Worker(url);
+                worker.onmessage = () => {
+                    if (state.isHost && state.roomCode && state.phase === 'lobby') {
+                        broadcastStateSync();
+                    }
+                };
+                worker.postMessage('START');
+                state.heartbeatWorker = { worker, url };
+            } catch (e) {
+                state.heartbeatFallbackTimer = setInterval(() => {
+                    if (state.isHost && state.roomCode && state.phase === 'lobby') {
+                        broadcastStateSync();
+                    }
+                }, 1800);
+            }
+        }
+
+        function stopHostHeartbeatWorker() {
+            if (state.heartbeatWorker) {
+                try {
+                    state.heartbeatWorker.worker.postMessage('STOP');
+                    state.heartbeatWorker.worker.terminate();
+                    URL.revokeObjectURL(state.heartbeatWorker.url);
+                } catch (e) {}
+                state.heartbeatWorker = null;
+            }
+            if (state.heartbeatFallbackTimer) {
+                clearInterval(state.heartbeatFallbackTimer);
+                state.heartbeatFallbackTimer = null;
+            }
+        }
+
+        function stopJoinHandshakeTimers() {
+            if (state.joinRetryInterval) {
+                clearInterval(state.joinRetryInterval);
+                state.joinRetryInterval = null;
+            }
+            if (state.joinTimeoutTimer) {
+                clearTimeout(state.joinTimeoutTimer);
+                state.joinTimeoutTimer = null;
+            }
+            document.getElementById('joining-progress-box').classList.add('hidden');
+        }
+
+        function buildSyncStateSnapshot() {
+            return {
+                roomCode: state.roomCode,
+                phase: state.phase,
+                selectedCategory: state.selectedCategory,
+                questionCount: state.questionCount,
+                questionTime: state.questionTime,
+                useOnlyCustom: state.useOnlyCustom,
+                customCount: state.customQuestions.length,
+                currentQIndex: state.currentQIndex,
+                totalQuestions: state.questions.length || state.questionCount,
+                questionEndsAt: state.questionEndsAt,
+                currentQuestion: state.questions[state.currentQIndex] || null,
+                players: state.players
+            };
+        }
+
+        function broadcastStateSync() {
+            if (!state.isHost || !state.roomCode) return;
+            publishBusMessage(`triviablitz_v5/${state.roomCode}/from_host`, {
+                type: 'STATE_SYNC',
+                state: buildSyncStateSnapshot()
+            });
+        }
+
+        // --- ANFITRIÓN: CREAR SALA AL INSTANTE ---
+        function createOnlineRoom() {
+            const nameInput = document.getElementById('main-player-name').value.trim();
+            if (!nameInput) {
+                showToast("Escribe tu nombre antes de crear la sala.", "error");
+                document.getElementById('main-player-name').focus();
+                return;
+            }
+
+            if (state.mqttClients.length === 0 && !state.wsBlockedByCsp) {
+                initUnifiedMqtt();
+            }
+
+            state.mode = 'online';
+            state.isHost = true;
+            state.playerName = nameInput;
+            state.roomCode = generateCleanRoomCode();
+            state.phase = 'lobby';
+            state.currentQIndex = 0;
+            state.questions = [];
+
+            state.players = {
+                [state.playerId]: {
+                    id: state.playerId,
+                    name: state.playerName,
+                    avatar: state.playerAvatar,
+                    score: 0,
+                    streak: 0,
+                    correctCount: 0,
+                    lastAnswer: null,
+                    lastPointsEarned: 0,
+                    isHost: true
+                }
+            };
+
+            state.mqttClients.forEach(({ client }) => {
+                if (client && client.connected) {
+                    subscribeActiveRoomOnClient(client);
+                }
+            });
+            broadcastStateSync();
+
+            startHostHeartbeatWorker();
+            renderLobbyUI();
+            showView('lobby');
+
+            if (state.connectedBrokers.size > 0) {
+                showToast(`¡Sala ${state.roomCode} creada! Comparte el enlace con tus amigos.`, "success");
+            } else if (state.wsBlockedByCsp) {
+                showToast(`Sala ${state.roomCode} creada en Vista Previa. Súbelo a Netlify para jugar en red.`, "info");
+            } else {
+                showToast(`Sala ${state.roomCode} creada. Sincronizando con servidores en la nube...`, "info");
+            }
+        }
+
+        // --- ANFITRIÓN: PROCESAR MENSAJES DE INVITADOS ---
+        function handleHostIncomingMessage(msg) {
+            if (msg.type === 'JOIN_REQUEST' && msg.playerId) {
+                const existing = state.players[msg.playerId];
+                state.players[msg.playerId] = {
+                    id: msg.playerId,
+                    name: (msg.name || 'Invitado').slice(0, 16),
+                    avatar: msg.avatar || '🐼',
+                    score: existing ? existing.score : 0,
+                    streak: existing ? existing.streak : 0,
+                    correctCount: existing ? existing.correctCount : 0,
+                    lastAnswer: existing ? existing.lastAnswer : null,
+                    lastPointsEarned: existing ? existing.lastPointsEarned : 0,
+                    isHost: false
+                };
+
+                if (!existing) {
+                    showToast(`${state.players[msg.playerId].avatar} ${state.players[msg.playerId].name} se unió a la sala`, "info");
+                }
+
+                if (state.phase === 'lobby') {
+                    renderLobbyUI();
+                } else if (state.phase === 'question') {
+                    updateAnsweredCounterUI();
+                }
+                broadcastStateSync();
+            } else if (msg.type === 'SUBMIT_ANSWER' && msg.playerId) {
+                if (state.phase === 'question') {
+                    handleHostRecordAnswer(msg.playerId, msg.optionIdx);
+                }
+            }
+        }
+
+        // --- INVITADO: UNIRSE A SALA CON HANDSHAKE ACTIVO ---
+        function joinOnlineRoom(overrideCode) {
+            const nameInput = document.getElementById('main-player-name').value.trim();
+            const rawCode = (overrideCode || document.getElementById('join-code-input').value).trim().toUpperCase();
+
+            if (!nameInput) {
+                showToast("Escribe tu nombre para entrar a la sala.", "error");
+                document.getElementById('main-player-name').focus();
+                return;
+            }
+            if (rawCode.length !== 5) {
+                showToast("El código de sala debe tener exactamente 5 caracteres.", "error");
+                document.getElementById('join-code-input').focus();
+                return;
+            }
+
+            if (state.mqttClients.length === 0 && !state.wsBlockedByCsp) {
+                initUnifiedMqtt();
+            }
+
+            stopJoinHandshakeTimers();
+
+            state.mode = 'online';
+            state.isHost = false;
+            state.playerName = nameInput;
+            state.roomCode = rawCode;
+            state.lastRenderedPhaseKey = '';
+
+            const progressBox = document.getElementById('joining-progress-box');
+            const progressText = document.getElementById('joining-progress-text');
+            progressBox.classList.remove('hidden');
+            progressText.textContent = `Conectando con la sala ${rawCode}...`;
+
+            const fromHostTopic = `triviablitz_v5/${rawCode}/from_host`;
+            const toHostTopic = `triviablitz_v5/${rawCode}/to_host`;
+
+            const sendJoinPacket = () => {
+                state.mqttClients.forEach(({ client }) => {
+                    if (client && client.connected) {
+                        try { client.subscribe(fromHostTopic); } catch (e) {}
+                    }
+                });
+                publishBusMessage(toHostTopic, {
+                    type: 'JOIN_REQUEST',
+                    playerId: state.playerId,
+                    name: state.playerName,
+                    avatar: state.playerAvatar
+                });
+            };
+
+            sendJoinPacket();
+
+            state.joinRetryInterval = setInterval(() => {
+                sendJoinPacket();
+            }, 1100);
+
+            state.joinTimeoutTimer = setTimeout(() => {
+                stopJoinHandshakeTimers();
+                state.mqttClients.forEach(({ client }) => {
+                    if (client && client.connected) {
+                        try { client.unsubscribe(fromHostTopic); } catch (e) {}
+                    }
+                });
+                state.roomCode = '';
+                if (state.connectedBrokers.size === 0 && !state.wsBlockedByCsp) {
+                    showToast("No hay conexión con los servidores en la nube. Revisa tu red o desactiva bloqueadores.", "error");
+                } else {
+                    showToast(`No se encontró la sala ${rawCode}. Pide al anfitrión que revise que sigue en el lobby.`, "error");
+                }
+            }, 9000);
+        }
+
+        // --- INVITADO: PROCESAR STATE_SYNC DEL ANFITRIÓN ---
+        function handleGuestIncomingMessage(msg) {
+            if (msg.type !== 'STATE_SYNC' || !msg.state) return;
+            const s = msg.state;
+
+            if (!s.players || !s.players[state.playerId]) return;
+
+            if (state.joinRetryInterval || state.joinTimeoutTimer) {
+                stopJoinHandshakeTimers();
+            }
+
+            state.phase = s.phase;
+            state.selectedCategory = s.selectedCategory;
+            state.questionCount = s.questionCount;
+            state.questionTime = s.questionTime;
+            state.useOnlyCustom = s.useOnlyCustom;
+            state.currentQIndex = s.currentQIndex;
+            state.questionEndsAt = s.questionEndsAt;
+            state.players = s.players;
+            state.questions = new Array(s.totalQuestions || s.questionCount);
+
+            if (s.phase === 'lobby') {
+                state.lastRenderedPhaseKey = 'lobby';
+                renderLobbyUI(s.customCount);
+                showView('lobby');
+            } else if (s.phase === 'question' && s.currentQuestion) {
+                const phaseKey = `q_${s.currentQIndex}`;
+                if (state.lastRenderedPhaseKey !== phaseKey) {
+                    state.lastRenderedPhaseKey = phaseKey;
+                    state.hasAnsweredCurrent = s.players[state.playerId].lastAnswer !== null;
+                    renderQuestionUI(s.currentQuestion, s.currentQIndex, s.totalQuestions, s.selectedCategory);
+                    if (state.hasAnsweredCurrent) {
+                        document.getElementById('answers-grid').classList.add('hidden');
+                        document.getElementById('waiting-others-box').classList.remove('hidden');
+                    }
+                    showView('question');
+                    startSyncedCountdown(s.questionEndsAt, s.questionTime, null);
+                }
+                updateAnsweredCounterUI();
+            } else if (s.phase === 'reveal' && s.currentQuestion) {
+                const phaseKey = `rev_${s.currentQIndex}`;
+                if (state.lastRenderedPhaseKey !== phaseKey) {
+                    state.lastRenderedPhaseKey = phaseKey;
+                    clearInterval(state.timerInterval);
+                    renderRoundResultScreen(s.currentQuestion, s.currentQIndex, s.totalQuestions);
+                    showView('round-result');
+                }
+            } else if (s.phase === 'final') {
+                const phaseKey = 'final';
+                if (state.lastRenderedPhaseKey !== phaseKey) {
+                    state.lastRenderedPhaseKey = phaseKey;
+                    clearInterval(state.timerInterval);
+                    renderFinalPodium(Object.values(s.players));
+                    showView('final');
+                }
+            }
+        }
+
+        // =========================================================================
+        // 6. FLUJO DE PARTIDA ONLINE (HOST)
+        // =========================================================================
+        function buildQuestionsForMatch() {
+            if (state.useOnlyCustom && state.customQuestions.length > 0) {
+                return shuffleArray(state.customQuestions);
+            }
+
+            let pool = [];
+            if (state.selectedCategory === "Mezcla Total (Todas)") {
+                pool = [...QUESTION_BANK];
+            } else {
+                pool = QUESTION_BANK.filter(item => item.category === state.selectedCategory);
+            }
+
+            let selected = shuffleArray(pool).slice(0, state.questionCount);
+
+            if (state.customQuestions.length > 0) {
+                const combined = [...state.customQuestions, ...selected];
+                selected = shuffleArray(combined).slice(0, Math.max(state.questionCount, state.customQuestions.length));
+            }
+            return selected;
+        }
+
+        function startOnlineMatch() {
+            if (!state.isHost) return;
+            sfx.click();
+
+            const matchQuestions = buildQuestionsForMatch();
+            if (!matchQuestions.length) {
+                showToast("No hay preguntas disponibles para iniciar.", "error");
+                return;
+            }
+
+            state.questions = matchQuestions;
+            state.currentQIndex = 0;
+
+            Object.values(state.players).forEach(p => {
+                p.score = 0;
+                p.streak = 0;
+                p.correctCount = 0;
+                p.lastAnswer = null;
+                p.lastPointsEarned = 0;
+            });
+
+            launchOnlineQuestion(0);
+        }
+
+        function launchOnlineQuestion(qIndex) {
+            state.phase = 'question';
+            state.currentQIndex = qIndex;
+            state.hasAnsweredCurrent = false;
+            state.questionStartTime = Date.now();
+            state.questionEndsAt = state.questionStartTime + (state.questionTime * 1000);
+
+            Object.values(state.players).forEach(p => {
+                p.lastAnswer = null;
+                p.lastPointsEarned = 0;
+            });
+
+            const qObj = state.questions[qIndex];
+            broadcastStateSync();
+
+            renderQuestionUI(qObj, qIndex, state.questions.length, state.selectedCategory);
+            updateAnsweredCounterUI();
+            showView('question');
+
+            startSyncedCountdown(state.questionEndsAt, state.questionTime, () => {
+                revealOnlineRoundResults();
+            });
+        }
+
+        function submitOnlineAnswer(optionIdx) {
+            if (state.hasAnsweredCurrent) return;
+            state.hasAnsweredCurrent = true;
+            sfx.click();
+
+            document.getElementById('answers-grid').classList.add('hidden');
+            document.getElementById('waiting-others-box').classList.remove('hidden');
+
+            if (state.isHost) {
+                handleHostRecordAnswer(state.playerId, optionIdx);
+            } else {
+                publishBusMessage(`triviablitz_v5/${state.roomCode}/to_host`, {
+                    type: 'SUBMIT_ANSWER',
+                    playerId: state.playerId,
+                    optionIdx
+                });
+            }
+        }
+
+        function handleHostRecordAnswer(playerId, optionIdx) {
+            const player = state.players[playerId];
+            if (!player || player.lastAnswer !== null) return;
+
+            const qObj = state.questions[state.currentQIndex];
+            const isCorrect = optionIdx === qObj.answer;
+
+            const remainingMs = Math.max(0, state.questionEndsAt - Date.now());
+            const remainingRatio = Math.max(0, Math.min(1, remainingMs / (state.questionTime * 1000)));
+
+            let earned = 0;
+            if (isCorrect) {
+                player.streak = (player.streak || 0) + 1;
+                player.correctCount = (player.correctCount || 0) + 1;
+                const speedBonus = Math.round(500 * remainingRatio);
+                const streakBonus = Math.min(300, (player.streak - 1) * 100);
+                earned = 500 + speedBonus + streakBonus;
+                player.score = (player.score || 0) + earned;
+            } else {
+                player.streak = 0;
+            }
+
+            player.lastAnswer = optionIdx;
+            player.lastPointsEarned = earned;
+
+            updateAnsweredCounterUI();
+            broadcastStateSync();
+
+            const allPlayers = Object.values(state.players);
+            const answeredCount = allPlayers.filter(p => p.lastAnswer !== null).length;
+            if (allPlayers.length > 0 && answeredCount >= allPlayers.length) {
+                clearInterval(state.timerInterval);
+                setTimeout(() => revealOnlineRoundResults(), 350);
+            }
+        }
+
+        function revealOnlineRoundResults() {
+            if (!state.isHost) return;
+            clearInterval(state.timerInterval);
+            state.phase = 'reveal';
+
+            Object.values(state.players).forEach(p => {
+                if (p.lastAnswer === null) {
+                    p.streak = 0;
+                    p.lastPointsEarned = 0;
+                }
+            });
+
+            broadcastStateSync();
+
+            const qObj = state.questions[state.currentQIndex];
+            renderRoundResultScreen(qObj, state.currentQIndex, state.questions.length);
+            showView('round-result');
+        }
+
+        function advanceOnlineRound() {
+            if (!state.isHost) return;
+            sfx.click();
+            const nextIdx = state.currentQIndex + 1;
+            if (nextIdx >= state.questions.length) {
+                state.phase = 'final';
+                broadcastStateSync();
+                renderFinalPodium(Object.values(state.players));
+                showView('final');
+            } else {
+                launchOnlineQuestion(nextIdx);
+            }
+        }
+
+        // =========================================================================
+        // 7. MODOS OFFLINE: LOCAL (PASS & PLAY) Y SOLITARIO
+        // =========================================================================
+        function startOfflineMatch() {
+            const pool = state.selectedCategory === "Mezcla Total (Todas)"
+                ? [...QUESTION_BANK]
+                : QUESTION_BANK.filter(item => item.category === state.selectedCategory);
+
+            state.questions = shuffleArray(pool).slice(0, state.questionCount);
+            state.currentQIndex = 0;
+
+            if (state.mode === 'solo') {
+                const name = document.getElementById('main-player-name').value.trim() || 'Jugador';
+                state.playerName = name;
+                state.players = {
+                    [state.playerId]: {
+                        id: state.playerId,
+                        name,
+                        avatar: state.playerAvatar,
+                        score: 0,
+                        streak: 0,
+                        correctCount: 0,
+                        lastAnswer: null,
+                        lastPointsEarned: 0
+                    }
+                };
+                runSoloQuestion();
+            } else {
+                state.localPlayers.forEach((p, idx) => {
+                    if (!p.name.trim()) p.name = `Jugador ${idx + 1}`;
+                    p.score = 0;
+                    p.streak = 0;
+                    p.correctCount = 0;
+                    p.lastAnswer = null;
+                    p.lastPointsEarned = 0;
+                });
+                startLocalQuestionRound();
+            }
+        }
+
+        function runSoloQuestion() {
+            const me = state.players[state.playerId];
+            me.lastAnswer = null;
+            me.lastPointsEarned = 0;
+            state.hasAnsweredCurrent = false;
+            state.questionEndsAt = Date.now() + (state.questionTime * 1000);
+
+            const qObj = state.questions[state.currentQIndex];
+            renderQuestionUI(qObj, state.currentQIndex, state.questions.length, state.selectedCategory);
+            document.getElementById('q-answered-count').textContent = '0';
+            document.getElementById('q-total-players-count').textContent = '1';
+            showView('question');
+
+            startSyncedCountdown(state.questionEndsAt, state.questionTime, () => {
+                submitSoloAnswer(-1);
+            });
+        }
+
+        function submitSoloAnswer(optionIdx) {
+            if (state.hasAnsweredCurrent) return;
+            state.hasAnsweredCurrent = true;
+            clearInterval(state.timerInterval);
+
+            const me = state.players[state.playerId];
+            const qObj = state.questions[state.currentQIndex];
+            const isCorrect = optionIdx === qObj.answer;
+
+            const remainingMs = Math.max(0, state.questionEndsAt - Date.now());
+            const remainingRatio = Math.max(0, Math.min(1, remainingMs / (state.questionTime * 1000)));
+
+            let earned = 0;
+            if (isCorrect) {
+                me.streak += 1;
+                me.correctCount += 1;
+                const speedBonus = Math.round(500 * remainingRatio);
+                const streakBonus = Math.min(300, (me.streak - 1) * 100);
+                earned = 500 + speedBonus + streakBonus;
+                me.score += earned;
+            } else {
+                me.streak = 0;
+            }
+
+            me.lastAnswer = optionIdx >= 0 ? optionIdx : null;
+            me.lastPointsEarned = earned;
+
+            renderRoundResultScreen(qObj, state.currentQIndex, state.questions.length);
+            showView('round-result');
+        }
+
+        function startLocalQuestionRound() {
+            state.localTurnIdx = 0;
+            state.localPlayers.forEach(p => {
+                p.lastAnswer = null;
+                p.lastPointsEarned = 0;
+            });
+            runLocalPlayerTurn();
+        }
+
+        function runLocalPlayerTurn() {
+            const currentP = state.localPlayers[state.localTurnIdx];
+            const qObj = state.questions[state.currentQIndex];
+
+            state.hasAnsweredCurrent = false;
+            state.questionEndsAt = Date.now() + (state.questionTime * 1000);
+
+            renderQuestionUI(qObj, state.currentQIndex, state.questions.length, state.selectedCategory);
+
+            const turnPill = document.getElementById('local-turn-pill');
+            turnPill.classList.remove('hidden');
+            document.getElementById('local-turn-player-label').textContent = `${currentP.avatar} ${currentP.name}`;
+            document.getElementById('q-answered-count').textContent = state.localTurnIdx;
+            document.getElementById('q-total-players-count').textContent = state.localPlayers.length;
+
+            showView('question');
+
+            startSyncedCountdown(state.questionEndsAt, state.questionTime, () => {
+                submitLocalAnswer(-1);
+            });
+        }
+
+        function submitLocalAnswer(optionIdx) {
+            if (state.hasAnsweredCurrent) return;
+            state.hasAnsweredCurrent = true;
+            clearInterval(state.timerInterval);
+
+            const player = state.localPlayers[state.localTurnIdx];
+            const qObj = state.questions[state.currentQIndex];
+            const isCorrect = optionIdx === qObj.answer;
+
+            if (optionIdx >= 0 && isCorrect) sfx.correct();
+            else sfx.wrong();
+
+            const remainingMs = Math.max(0, state.questionEndsAt - Date.now());
+            const remainingRatio = Math.max(0, Math.min(1, remainingMs / (state.questionTime * 1000)));
+
+            let earned = 0;
+            if (isCorrect) {
+                player.streak += 1;
+                player.correctCount += 1;
+                const speedBonus = Math.round(500 * remainingRatio);
+                const streakBonus = Math.min(300, (player.streak - 1) * 100);
+                earned = 500 + speedBonus + streakBonus;
+                player.score += earned;
+            } else {
+                player.streak = 0;
+            }
+
+            player.lastAnswer = optionIdx >= 0 ? optionIdx : null;
+            player.lastPointsEarned = earned;
+
+            state.localTurnIdx += 1;
+            if (state.localTurnIdx < state.localPlayers.length) {
+                const nextP = state.localPlayers[state.localTurnIdx];
+                document.getElementById('handoff-avatar').textContent = nextP.avatar;
+                document.getElementById('handoff-player-name').textContent = nextP.name;
+                showView('local-handoff');
+            } else {
+                document.getElementById('local-turn-pill').classList.add('hidden');
+                state.players = Object.fromEntries(state.localPlayers.map(p => [p.id, p]));
+                renderRoundResultScreen(qObj, state.currentQIndex, state.questions.length);
+                showView('round-result');
+            }
+        }
+
+        function advanceOfflineRound() {
+            sfx.click();
+            state.currentQIndex += 1;
+            if (state.currentQIndex >= state.questions.length) {
+                const finalList = state.mode === 'solo' ? [state.players[state.playerId]] : state.localPlayers;
+                if (state.mode === 'solo') {
+                    const best = parseInt(localStorage.getItem('tb_solo_best') || '0', 10);
+                    const current = finalList[0].score || 0;
+                    if (current > best) {
+                        localStorage.setItem('tb_solo_best', String(current));
+                        document.getElementById('solo-best-score').textContent = current;
+                    }
+                }
+                renderFinalPodium(finalList);
+                showView('final');
+            } else {
+                if (state.mode === 'solo') runSoloQuestion();
+                else startLocalQuestionRound();
+            }
+        }
+
+        // =========================================================================
+        // 8. RENDERIZADO DE PANTALLAS (LOBBY, PREGUNTA, RESULTADO, PODIO)
+        // =========================================================================
+        function renderLobbyUI(guestCustomCount = 0) {
+            document.getElementById('lobby-room-code').textContent = state.roomCode;
+
+            const playerList = Object.values(state.players);
+            document.getElementById('lobby-player-count').textContent = playerList.length;
+
+            const grid = document.getElementById('lobby-players-grid');
+            grid.innerHTML = '';
+            playerList.forEach(p => {
+                const isMe = p.id === state.playerId;
+                const card = document.createElement('div');
+                card.className = `p-3.5 rounded-2xl border flex items-center gap-3 ${
+                    isMe ? 'bg-violet-600/20 border-violet-500/50' : 'bg-slate-950/80 border-slate-800'
+                }`;
+                card.innerHTML = `
+                    <span class="text-3xl">${p.avatar}</span>
+                    <div class="min-w-0 flex-1">
+                        <div class="font-bold text-sm text-white truncate">${p.name}</div>
+                        <div class="text-[11px] font-bold ${p.isHost ? 'text-amber-400' : 'text-slate-400'}">
+                            ${p.isHost ? '👑 Anfitrión' : (isMe ? 'Tú (Invitado)' : 'Conectado')}
+                        </div>
+                    </div>
+                `;
+                grid.appendChild(card);
+            });
+
+            if (state.isHost) {
+                document.getElementById('host-settings-form').classList.remove('hidden');
+                document.getElementById('lobby-host-start-box').classList.remove('hidden');
+                document.getElementById('guest-settings-summary').classList.add('hidden');
+                document.getElementById('lobby-guest-wait-box').classList.add('hidden');
+
+                document.getElementById('lobby-category-select').value = state.selectedCategory;
+                document.getElementById('lobby-rounds-select').value = String(state.questionCount);
+                document.getElementById('lobby-time-select').value = String(state.questionTime);
+            } else {
+                document.getElementById('host-settings-form').classList.add('hidden');
+                document.getElementById('lobby-host-start-box').classList.add('hidden');
+                document.getElementById('guest-settings-summary').classList.remove('hidden');
+                document.getElementById('lobby-guest-wait-box').classList.remove('hidden');
+
+                const catLabel = state.useOnlyCustom && guestCustomCount > 0
+                    ? `Personalizadas (${guestCustomCount})`
+                    : state.selectedCategory;
+                document.getElementById('guest-cat-label').textContent = catLabel;
+                document.getElementById('guest-rounds-label').textContent = state.useOnlyCustom && guestCustomCount > 0 ? guestCustomCount : state.questionCount;
+                document.getElementById('guest-time-label').textContent = `${state.questionTime}s`;
+            }
+        }
+
+        function renderQuestionUI(questionObj, qIndex, totalQuestions, categoryLabel) {
+            document.getElementById('q-current-num').textContent = qIndex + 1;
+            document.getElementById('q-total-num').textContent = totalQuestions;
+            document.getElementById('q-category-badge').textContent = questionObj.category || categoryLabel;
+            document.getElementById('question-text').textContent = questionObj.q;
+
+            if (state.mode !== 'local') {
+                document.getElementById('local-turn-pill').classList.add('hidden');
+            }
+
+            const ansGrid = document.getElementById('answers-grid');
+            ansGrid.classList.remove('hidden');
+            document.getElementById('waiting-others-box').classList.add('hidden');
+
+            const buttons = ansGrid.querySelectorAll('.btn-answer');
+            buttons.forEach((btn, idx) => {
+                btn.disabled = false;
+                btn.querySelector('.answer-label').textContent = questionObj.options[idx] || '';
+            });
+        }
+
+        function updateAnsweredCounterUI() {
+            const allPlayers = Object.values(state.players);
+            const answered = allPlayers.filter(p => p.lastAnswer !== null && p.lastAnswer !== undefined).length;
+            document.getElementById('q-answered-count').textContent = answered;
+            document.getElementById('q-total-players-count').textContent = allPlayers.length;
+        }
+
+        function startSyncedCountdown(endsAtTimestamp, totalSeconds, onExpire) {
+            clearInterval(state.timerInterval);
+            const totalMs = totalSeconds * 1000;
+            const bar = document.getElementById('timer-bar');
+            const secText = document.getElementById('timer-seconds');
+            let lastWholeSec = totalSeconds;
+
+            state.timerInterval = setInterval(() => {
+                const remainingMs = Math.max(0, endsAtTimestamp - Date.now());
+                const pct = Math.min(100, (remainingMs / totalMs) * 100);
+                const wholeSec = Math.ceil(remainingMs / 1000);
+
+                bar.style.width = `${pct}%`;
+                secText.textContent = wholeSec;
+
+                if (wholeSec < lastWholeSec && wholeSec > 0) {
+                    lastWholeSec = wholeSec;
+                    if (wholeSec <= 5) sfx.tick(true);
+                }
+
+                if (remainingMs <= 0) {
+                    clearInterval(state.timerInterval);
+                    if (typeof onExpire === 'function') onExpire();
+                }
+            }, 80);
+        }
+
+        function renderRoundResultScreen(qObj, qIndex, totalQuestions) {
+            const playersArr = Object.values(state.players || {});
+            const correctIdx = qObj.answer;
+
+            const banner = document.getElementById('personal-result-banner');
+            const emojiEl = document.getElementById('result-emoji');
+            const headingEl = document.getElementById('result-heading');
+            const ptsEl = document.getElementById('result-points-earned');
+
+            if (state.mode === 'online' || state.mode === 'solo') {
+                const me = state.players[state.playerId];
+                const isCorrect = me && me.lastAnswer === correctIdx;
+                if (isCorrect) {
+                    sfx.correct();
+                    banner.className = "rounded-3xl p-5 text-center border border-emerald-500/50 bg-emerald-950/60 shadow-xl";
+                    emojiEl.textContent = "🎉";
+                    headingEl.textContent = "¡Respuesta Correcta!";
+                    const streakTxt = me.streak > 1 ? ` • Racha x${me.streak} 🔥` : '';
+                    ptsEl.textContent = `+${me.lastPointsEarned} puntos${streakTxt}`;
+                    ptsEl.className = "text-sm sm:text-base font-bold mt-1 text-emerald-300";
+                } else {
+                    sfx.wrong();
+                    banner.className = "rounded-3xl p-5 text-center border border-rose-500/50 bg-rose-950/60 shadow-xl";
+                    emojiEl.textContent = me?.lastAnswer === null ? "⏰" : "😅";
+                    headingEl.textContent = me?.lastAnswer === null ? "¡Tiempo agotado!" : "¡Incorrecto!";
+                    ptsEl.textContent = `La correcta era: ${qObj.options[correctIdx]}`;
+                    ptsEl.className = "text-sm sm:text-base font-bold mt-1 text-rose-300";
+                }
+            } else {
+                sfx.roundEnd();
+                banner.className = "rounded-3xl p-5 text-center border border-violet-500/50 bg-violet-950/60 shadow-xl";
+                emojiEl.textContent = "📊";
+                headingEl.textContent = "Resultados de la Ronda";
+                ptsEl.textContent = `Respuesta correcta: ${qObj.options[correctIdx]}`;
+                ptsEl.className = "text-sm sm:text-base font-bold mt-1 text-amber-300";
+            }
+
+            const barsContainer = document.getElementById('round-bars-container');
+            barsContainer.innerHTML = '';
+            const totalVotes = Math.max(1, playersArr.filter(p => p.lastAnswer !== null && p.lastAnswer !== undefined).length);
+            const barColors = ['bg-rose-500', 'bg-blue-500', 'bg-amber-500', 'bg-emerald-500'];
+
+            qObj.options.forEach((optText, idx) => {
+                const count = playersArr.filter(p => p.lastAnswer === idx).length;
+                const pct = Math.round((count / totalVotes) * 100);
+                const isRight = idx === correctIdx;
+
+                const row = document.createElement('div');
+                row.className = `p-2.5 rounded-xl border ${isRight ? 'bg-emerald-500/15 border-emerald-400' : 'bg-slate-950/70 border-slate-800 opacity-75'}`;
+                row.innerHTML = `
+                    <div class="flex items-center justify-between text-xs sm:text-sm font-bold mb-1.5">
+                        <span class="flex items-center gap-2 truncate pr-2 ${isRight ? 'text-emerald-300' : 'text-slate-300'}">
+                            ${isRight ? '✅' : '▫️'} ${optText}
+                        </span>
+                        <span class="shrink-0 text-slate-300">${count} (${pct}%)</span>
+                    </div>
+                    <div class="w-full h-2 bg-slate-900 rounded-full overflow-hidden">
+                        <div class="h-full ${isRight ? 'bg-emerald-400' : barColors[idx]} rounded-full transition-all duration-500" style="width: ${pct}%"></div>
+                    </div>
+                `;
+                barsContainer.appendChild(row);
+            });
+
+            document.getElementById('round-fun-fact').textContent = qObj.fact || "¡Gran ronda!";
+
+            const sorted = [...playersArr].sort((a, b) => (b.score || 0) - (a.score || 0));
+            const lbList = document.getElementById('round-leaderboard-list');
+            lbList.innerHTML = '';
+            sorted.forEach((p, rank) => {
+                const medal = rank === 0 ? '🥇' : rank === 1 ? '🥈' : rank === 2 ? '🥉' : `#${rank + 1}`;
+                const item = document.createElement('div');
+                item.className = `flex items-center justify-between p-2.5 rounded-xl border ${
+                    rank === 0 ? 'bg-amber-500/15 border-amber-500/40' : 'bg-slate-950/80 border-slate-800'
+                }`;
+                item.innerHTML = `
+                    <div class="flex items-center gap-2.5 min-w-0">
+                        <span class="w-6 text-center font-display font-black text-sm">${medal}</span>
+                        <span class="text-xl">${p.avatar}</span>
+                        <span class="font-bold text-sm text-white truncate">${p.name}</span>
+                        ${p.streak > 1 ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-orange-500/20 text-orange-300 font-bold">🔥${p.streak}</span>` : ''}
+                    </div>
+                    <div class="text-right shrink-0">
+                        <span class="font-display font-black text-sm sm:text-base text-amber-400">${p.score || 0}</span>
+                        ${p.lastPointsEarned > 0 ? `<span class="block text-[10px] text-emerald-400 font-bold">+${p.lastPointsEarned}</span>` : ''}
+                    </div>
+                `;
+                lbList.appendChild(item);
+            });
+
+            const isLast = qIndex + 1 >= totalQuestions;
+            const nextBtn = document.getElementById('btn-next-round');
+            nextBtn.textContent = isLast ? "Ver Podio Final 🏆" : "Siguiente Ronda →";
+
+            if (state.mode !== 'online' || state.isHost) {
+                document.getElementById('next-round-host-area').classList.remove('hidden');
+                document.getElementById('next-round-guest-area').classList.add('hidden');
+            } else {
+                document.getElementById('next-round-host-area').classList.add('hidden');
+                document.getElementById('next-round-guest-area').classList.remove('hidden');
+            }
+        }
+
+        function renderFinalPodium(playersArr) {
+            sfx.victory();
+            if (typeof confetti === 'function') {
+                confetti({ particleCount: 120, spread: 80, origin: { y: 0.6 } });
+            }
+
+            const sorted = [...playersArr].sort((a, b) => (b.score || 0) - (a.score || 0));
+            const totalQ = Math.max(1, state.questions.length);
+
+            [1, 2, 3].forEach(pos => {
+                const p = sorted[pos - 1];
+                const slot = document.getElementById(`podium-slot-${pos}`);
+                if (p) {
+                    slot.classList.remove('invisible');
+                    document.getElementById(`podium-avatar-${pos}`).textContent = p.avatar;
+                    document.getElementById(`podium-name-${pos}`).textContent = p.name;
+                    document.getElementById(`podium-score-${pos}`).textContent = `${p.score || 0} pts`;
+                } else {
+                    slot.classList.add('invisible');
+                }
+            });
+
+            const statsList = document.getElementById('final-stats-list');
+            statsList.innerHTML = '';
+            sorted.forEach((p, idx) => {
+                const accuracy = Math.round(((p.correctCount || 0) / totalQ) * 100);
+                const row = document.createElement('div');
+                row.className = 'flex items-center justify-between p-3 rounded-2xl bg-slate-950/80 border border-slate-800';
+                row.innerHTML = `
+                    <div class="flex items-center gap-3 min-w-0">
+                        <span class="font-display font-black text-slate-400 w-5">#${idx + 1}</span>
+                        <span class="text-2xl">${p.avatar}</span>
+                        <div class="min-w-0">
+                            <div class="font-bold text-sm text-white truncate">${p.name}</div>
+                            <div class="text-xs text-slate-400">${p.correctCount || 0}/${totalQ} aciertos (${accuracy}% precisión)</div>
+                        </div>
+                    </div>
+                    <div class="font-display font-black text-lg text-amber-400">${p.score || 0} pts</div>
+                `;
+                statsList.appendChild(row);
+            });
+
+            const btnLobby = document.getElementById('btn-back-to-lobby');
+            if (state.mode === 'online') {
+                btnLobby.textContent = "🔄 Volver al Lobby";
+            } else {
+                btnLobby.textContent = "🔄 Jugar Otra Vez";
+            }
+        }
+
+        // =========================================================================
+        // 9. INICIALIZACIÓN DE CONTROLES Y EVENTOS
+        // =========================================================================
+        function renderMainAvatarGrid() {
+            const grid = document.getElementById('main-avatar-grid');
+            grid.innerHTML = '';
+            AVATARS.forEach(av => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                const isSel = av === state.playerAvatar;
+                btn.className = `h-9 rounded-xl text-lg flex items-center justify-center transition-all ${
+                    isSel ? 'bg-violet-600 ring-2 ring-amber-400 scale-105 shadow-md' : 'bg-slate-950 hover:bg-slate-800 border border-slate-800'
+                }`;
+                btn.textContent = av;
+                btn.onclick = () => {
+                    sfx.click();
+                    state.playerAvatar = av;
+                    renderMainAvatarGrid();
+                };
+                grid.appendChild(btn);
+            });
+        }
+
+        function populateCategorySelects() {
+            ['lobby-category-select', 'offline-category-select'].forEach(selId => {
+                const sel = document.getElementById(selId);
+                sel.innerHTML = '';
+                CATEGORIES.forEach(cat => {
+                    const opt = document.createElement('option');
+                    opt.value = cat;
+                    opt.textContent = cat;
+                    sel.appendChild(opt);
+                });
+            });
+        }
+
+        function renderCustomQuestionsList() {
+            document.getElementById('custom-badge-count').textContent = state.customQuestions.length;
+            const list = document.getElementById('custom-q-list');
+            list.innerHTML = '';
+            state.customQuestions.forEach((item, idx) => {
+                const row = document.createElement('div');
+                row.className = 'flex items-center justify-between gap-2 bg-slate-900 px-2.5 py-1.5 rounded-lg text-[11px]';
+                row.innerHTML = `
+                    <span class="truncate text-slate-200">${idx + 1}. ${item.q} <strong class="text-emerald-400">(${item.options[item.answer]})</strong></span>
+                    <button type="button" class="text-rose-400 font-bold">✕</button>
+                `;
+                row.querySelector('button').onclick = () => {
+                    state.customQuestions.splice(idx, 1);
+                    renderCustomQuestionsList();
+                    broadcastStateSync();
+                };
+                list.appendChild(row);
+            });
+        }
+
+        function renderLocalPlayersSetup() {
+            const list = document.getElementById('local-players-list');
+            list.innerHTML = '';
+            state.localPlayers.forEach((p, idx) => {
+                const row = document.createElement('div');
+                row.className = 'flex items-center gap-2 bg-slate-900 p-2 rounded-xl border border-slate-800';
+                row.innerHTML = `
+                    <button type="button" class="cycle-av w-9 h-9 rounded-lg bg-slate-800 hover:bg-slate-700 text-lg flex items-center justify-center shrink-0">${p.avatar}</button>
+                    <input type="text" maxlength="15" value="${p.name}" class="loc-name flex-1 bg-transparent px-2 py-1 text-sm font-bold text-white outline-none border-b border-transparent focus:border-amber-400">
+                    ${state.localPlayers.length > 2 ? `<button type="button" class="rem-loc text-rose-400 px-2 font-bold text-sm">✕</button>` : ''}
+                `;
+                row.querySelector('.cycle-av').onclick = () => {
+                    sfx.click();
+                    p.avatar = AVATARS[(AVATARS.indexOf(p.avatar) + 1) % AVATARS.length];
+                    renderLocalPlayersSetup();
+                };
+                row.querySelector('.loc-name').oninput = (e) => { p.name = e.target.value; };
+                const remBtn = row.querySelector('.rem-loc');
+                if (remBtn) {
+                    remBtn.onclick = () => {
+                        sfx.click();
+                        state.localPlayers.splice(idx, 1);
+                        renderLocalPlayersSetup();
+                    };
+                }
+                list.appendChild(row);
+            });
+        }
+
+        function leaveToHome() {
+            clearInterval(state.timerInterval);
+            stopHostHeartbeatWorker();
+            stopJoinHandshakeTimers();
+            if (state.roomCode) {
+                state.mqttClients.forEach(({ client }) => {
+                    if (client && client.connected) {
+                        try {
+                            client.unsubscribe(`triviablitz_v5/${state.roomCode}/to_host`);
+                            client.unsubscribe(`triviablitz_v5/${state.roomCode}/from_host`);
+                        } catch (e) {}
+                    }
+                });
+            }
+            state.roomCode = '';
+            state.isHost = false;
+            state.phase = 'lobby';
+            state.lastRenderedPhaseKey = '';
+            showView('home');
+        }
+
+        // --- Eventos DOM ---
+        document.getElementById('server-status-badge').onclick = () => {
+            sfx.click();
+            if (state.connectedBrokers.size === 0 && !state.wsBlockedByCsp) {
+                showToast("Reconectando con los servidores en la nube...", "info");
+                initUnifiedMqtt(true);
+            } else {
+                showToast("Conexión activa y lista para jugar.", "success");
+            }
+        };
+
+        document.getElementById('btn-toggle-sound').onclick = () => {
+            sfx.enabled = !sfx.enabled;
+            document.getElementById('icon-sound-on').classList.toggle('hidden', !sfx.enabled);
+            document.getElementById('icon-sound-off').classList.toggle('hidden', sfx.enabled);
+            if (sfx.enabled) sfx.click();
+        };
+
+        document.getElementById('btn-create-online').onclick = () => {
+            sfx.click();
+            createOnlineRoom();
+        };
+
+        document.getElementById('btn-join-online').onclick = () => {
+            sfx.click();
+            joinOnlineRoom();
+        };
+
+        document.getElementById('join-code-input').addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') joinOnlineRoom();
+        });
+
+        document.getElementById('btn-open-local-setup').onclick = () => {
+            sfx.click();
+            state.mode = 'local';
+            document.getElementById('offline-setup-subtitle').textContent = "Modo Local (Pass & Play)";
+            document.getElementById('offline-setup-title').textContent = "Configurar Jugadores Locales";
+            document.getElementById('offline-local-players-box').classList.remove('hidden');
+            renderLocalPlayersSetup();
+            showView('offline-setup');
+        };
+
+        document.getElementById('btn-open-solo-setup').onclick = () => {
+            sfx.click();
+            state.mode = 'solo';
+            document.getElementById('offline-setup-subtitle').textContent = "Modo Solitario";
+            document.getElementById('offline-setup-title').textContent = "Entrenamiento Individual";
+            document.getElementById('offline-local-players-box').classList.add('hidden');
+            showView('offline-setup');
+        };
+
+        document.getElementById('btn-add-local-player').onclick = () => {
+            if (state.localPlayers.length >= 6) {
+                showToast("Máximo 6 jugadores en modo local.", "warning");
+                return;
+            }
+            sfx.click();
+            const n = state.localPlayers.length + 1;
+            state.localPlayers.push({
+                id: `loc_${Date.now()}_${n}`,
+                name: `Jugador ${n}`,
+                avatar: AVATARS[n % AVATARS.length],
+                score: 0,
+                streak: 0,
+                correctCount: 0,
+                lastAnswer: null,
+                lastPointsEarned: 0
+            });
+            renderLocalPlayersSetup();
+        };
+
+        document.getElementById('btn-start-offline-match').onclick = () => {
+            sfx.click();
+            state.selectedCategory = document.getElementById('offline-category-select').value;
+            state.questionCount = parseInt(document.getElementById('offline-rounds-select').value, 10);
+            state.questionTime = parseInt(document.getElementById('offline-time-select').value, 10);
+            startOfflineMatch();
+        };
+
+        document.getElementById('lobby-category-select').onchange = (e) => {
+            state.selectedCategory = e.target.value;
+            broadcastStateSync();
+        };
+        document.getElementById('lobby-rounds-select').onchange = (e) => {
+            state.questionCount = parseInt(e.target.value, 10);
+            broadcastStateSync();
+        };
+        document.getElementById('lobby-time-select').onchange = (e) => {
+            state.questionTime = parseInt(e.target.value, 10);
+            broadcastStateSync();
+        };
+
+        document.getElementById('btn-toggle-custom-panel').onclick = () => {
+            sfx.click();
+            document.getElementById('custom-questions-panel').classList.toggle('hidden');
+        };
+
+        document.getElementById('custom-only-mode').onchange = (e) => {
+            state.useOnlyCustom = e.target.checked;
+            broadcastStateSync();
+        };
+
+        document.getElementById('btn-save-custom-q').onclick = () => {
+            const qText = document.getElementById('custom-q-input').value.trim();
+            const opts = [
+                document.getElementById('custom-o0').value.trim(),
+                document.getElementById('custom-o1').value.trim(),
+                document.getElementById('custom-o2').value.trim(),
+                document.getElementById('custom-o3').value.trim()
+            ];
+            const ansRadio = document.querySelector('input[name="custom-ans"]:checked');
+            const answerIdx = ansRadio ? parseInt(ansRadio.value, 10) : 0;
+
+            if (!qText || opts.some(o => !o)) {
+                showToast("Escribe la pregunta y las 4 opciones.", "error");
+                return;
+            }
+
+            sfx.click();
+            state.customQuestions.push({
+                category: "Pregunta Personalizada",
+                q: qText,
+                options: opts,
+                answer: answerIdx,
+                fact: "¡Pregunta creada por el anfitrión de la sala!"
+            });
+
+            document.getElementById('custom-q-input').value = '';
+            for (let i = 0; i < 4; i++) document.getElementById(`custom-o${i}`).value = '';
+            renderCustomQuestionsList();
+            broadcastStateSync();
+            showToast("Pregunta personalizada añadida", "success");
+        };
+
+        document.getElementById('btn-copy-code').onclick = () => {
+            sfx.click();
+            copyTextToClipboard(state.roomCode);
+            showToast(`Código ${state.roomCode} copiado al portapapeles`, "success");
+        };
+
+        document.getElementById('btn-copy-direct-link').onclick = () => {
+            sfx.click();
+            const inviteUrl = `${window.location.origin}${window.location.pathname}?sala=${state.roomCode}`;
+            copyTextToClipboard(inviteUrl);
+            showToast("¡Enlace directo copiado! Pégalo en Discord o WhatsApp.", "success");
+        };
+
+        document.getElementById('btn-share-whatsapp').onclick = () => {
+            sfx.click();
+            const inviteUrl = `${window.location.origin}${window.location.pathname}?sala=${state.roomCode}`;
+            const text = encodeURIComponent(`⚡ ¡Únete a mi partida de Trivia Blitz!\nCódigo de sala: *${state.roomCode}*\nEntra directo aquí: ${inviteUrl}`);
+            window.open(`https://api.whatsapp.com/send?text=${text}`, '_blank', 'noopener,noreferrer');
+        };
+
+        document.getElementById('btn-start-online-match').onclick = startOnlineMatch;
+
+        document.getElementById('btn-ready-local-turn').onclick = () => {
+            sfx.click();
+            runLocalPlayerTurn();
+        };
+
+        document.querySelectorAll('#answers-grid .btn-answer').forEach(btn => {
+            btn.onclick = () => {
+                const idx = parseInt(btn.dataset.idx, 10);
+                if (state.mode === 'online') submitOnlineAnswer(idx);
+                else if (state.mode === 'solo') submitSoloAnswer(idx);
+                else submitLocalAnswer(idx);
+            };
+        });
+
+        window.addEventListener('keydown', (e) => {
+            if (document.getElementById('view-question').classList.contains('hidden')) return;
+            if (['1', '2', '3', '4'].includes(e.key)) {
+                const idx = parseInt(e.key, 10) - 1;
+                const btn = document.querySelector(`#answers-grid .btn-answer[data-idx="${idx}"]`);
+                if (btn && !btn.disabled && !document.getElementById('answers-grid').classList.contains('hidden')) {
+                    btn.click();
+                }
+            }
+        });
+
+        document.getElementById('btn-next-round').onclick = () => {
+            if (state.mode === 'online') advanceOnlineRound();
+            else advanceOfflineRound();
+        };
+
+        document.getElementById('btn-back-to-lobby').onclick = () => {
+            sfx.click();
+            if (state.mode === 'online') {
+                if (state.isHost) {
+                    state.phase = 'lobby';
+                    state.currentQIndex = 0;
+                    Object.values(state.players).forEach(p => {
+                        p.score = 0;
+                        p.streak = 0;
+                        p.correctCount = 0;
+                        p.lastAnswer = null;
+                        p.lastPointsEarned = 0;
+                    });
+                    renderLobbyUI();
+                    broadcastStateSync();
+                    showView('lobby');
+                } else {
+                    state.lastRenderedPhaseKey = 'lobby';
+                    renderLobbyUI();
+                    showView('lobby');
+                }
+            } else {
+                startOfflineMatch();
+            }
+        };
+
+        document.getElementById('btn-offline-back').onclick = () => { sfx.click(); showView('home'); };
+        document.getElementById('btn-leave-game').onclick = () => { sfx.click(); leaveToHome(); };
+        document.getElementById('btn-home-logo').onclick = () => { sfx.click(); leaveToHome(); };
+        document.getElementById('btn-back-home-final').onclick = () => { sfx.click(); leaveToHome(); };
+
+        // =========================================================================
+        // 10. ARRANQUE INICIAL Y DETECCIÓN DE PARÁMETRO ?sala=XXXXX
+        // =========================================================================
+        window.addEventListener('DOMContentLoaded', () => {
+            renderMainAvatarGrid();
+            populateCategorySelects();
+
+            const savedBest = localStorage.getItem('tb_solo_best') || '0';
+            document.getElementById('solo-best-score').textContent = savedBest;
+
+            const params = new URLSearchParams(window.location.search);
+            const urlRoom = params.get('sala');
+            if (urlRoom && urlRoom.trim().length === 5) {
+                document.getElementById('join-code-input').value = urlRoom.trim().toUpperCase();
+                document.getElementById('url-invite-banner').classList.remove('hidden');
+                document.getElementById('main-player-name').focus();
+            }
+
+            initUnifiedMqtt();
+        });
+    </script>
+</body>
+</html>
